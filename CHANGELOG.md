@@ -6,6 +6,18 @@ To help us keep our books in order, these release notes are automatically genera
 
 <!-- towncrier release notes start -->
 
+## ynab-unlinked 1.5.1 (2026-11-29)
+
+### Bugs Squashed, Peace Restored
+* [[#175](https://github.com/AAraKKe/ynab-unlinked/issues/175)] The web app shows the history of any category you click in Spending, with this month as a faded bar when it is the range: steady and variable ones only showed the months of the range.
+
+### Under the Hood Upgrades
+* [[#169](https://github.com/AAraKKe/ynab-unlinked/issues/169)] Bump astral-sh/setup-uv from 10.3.3 to 10.4.0 in the github-actions group across 1 directory
+* [[#174](https://github.com/AAraKKe/ynab-unlinked/issues/174)] Bump the python-dependencies group across 1 directory with 8 updates
+
+### For the Builders: Dev Experience Upgrades
+* [[#177](https://github.com/AAraKKe/ynab-unlinked/issues/177)] The tests run on every dependency update and on every push to `main`: the changelog check is a job of its own, and `poe release` writes the notes of dependabot's PRs instead of a workflow pushing them to the PR, where no check ran on them.
+
 ## ynab-unlinked 1.5.0 (2026-11-23)
 
 ### Polished Until It Shines
