@@ -1611,7 +1611,8 @@ Cash flow: `range-{key}`, `cf-income`, `cf-spending`, `cf-rate`, `cf-runway`, `c
 `__all__` or a group name), `sp-word-clear`, `sp-categories`, `category-{category_id}`
 (`category-none` for uncategorized; a click shows it), `sp-no-match`, `sp-show-all`,
 `sp-empty`. Category detail: `category-detail`, `detail-back`, `detail-title`,
-`detail-word`, `detail-figure`, `detail-set-aside` (a lumpy category), `detail-chart`,
+`detail-word`, `detail-figure`, `detail-set-aside` (a lumpy category), `detail-chart` (the
+category's history whatever the range, and the month still running when that is the range),
 `detail-stats`, `detail-histogram` (not for a lumpy one); `sp-so-far` (the range is the
 running month), `sp-dot-key`.
 Sidebar: `nav-group-finances` above `nav-networth`, `nav-cashflow`, `nav-spending`,

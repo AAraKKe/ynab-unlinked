@@ -121,6 +121,10 @@ def _told(month: FlowMonth, notes: Mapping[dt.date, str]) -> list[str]:
     return told
 
 
+RUNNING_OPACITY = 0.4
+"""How faded the bar of the month still running is: it is not a whole month yet."""
+
+
 def income_spending_options(
     months: Sequence[FlowMonth],
     palette: Palette,
@@ -145,7 +149,7 @@ def income_spending_options(
                     "value": value / 1000,
                     "itemStyle": {
                         "borderRadius": [3, 3, 0, 0],
-                        "opacity": 1 if month.complete else 0.4,
+                        "opacity": 1 if month.complete else RUNNING_OPACITY,
                     },
                     "label": {
                         "show": bool(label),
@@ -408,13 +412,18 @@ def category_months_options(
     mean: float,
     line: str = "Average",
     notes: Mapping[dt.date, str] | None = None,
+    running: bool = False,
 ) -> dict[str, Any]:
     """One category's spending each month (`YYYY-MM` keys) and its average as a dashed line.
 
     `line` names the dashed line in the legend: a lumpy category's is what to set aside. The
-    tooltip of a month ends with its note in `notes` (`note_js`).
+    tooltip of a month ends with its note in `notes` (`note_js`). With `running` the last month
+    is the one still running, faded.
     """
     money = money_js(currency_format)
+    bars: list[Any] = [value / 1000 for value in spent]
+    if running and bars:
+        bars[-1] = {"value": bars[-1], "itemStyle": {"opacity": RUNNING_OPACITY}}
     return {
         "animationDuration": 400,
         "textStyle": {"fontFamily": "Inter, system-ui, sans-serif"},
@@ -451,7 +460,7 @@ def category_months_options(
                 "barMaxWidth": 16,
                 "itemStyle": {"borderRadius": [3, 3, 0, 0]},
                 "emphasis": {"disabled": True},
-                "data": [value / 1000 for value in spent],
+                "data": bars,
             },
             {
                 "type": "line",

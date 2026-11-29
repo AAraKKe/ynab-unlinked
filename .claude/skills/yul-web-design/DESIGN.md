@@ -425,10 +425,14 @@ asks for a longer range.
       over the months since its first). Biggest month, Months spent in, In all, Set aside,
       Last one.
     - bought once: "2,000.00€ once" · "Spent once, in Jul 2026. Nothing to plan for yet."
-    Lumpy and spiky draw their history from the first charge to now (the quiet months are
-    how they spend), with the dashed line "Set aside a month", and no histogram.
-  - **Category detail** (in the chart's card): a back arrow, "Group / Category" (the range is
-    the page's), "288.94€ a month" over the months from its first spending to its last, the word with "moves 6%" and its sentence;
+    Lumpy and spiky draw the dashed line "Set aside a month", and no histogram.
+  - **Every category is told over its history** (the months its word comes from), whatever the
+    range: a month says nothing without the others. The bars go from its first spending to
+    now, the quiet months too. When the range is the month still running, it is a last bar,
+    faded, and the first number, "This month"; no other number counts it.
+  - **Category detail** (in the chart's card): a back arrow, "Group / Category", "288.94€ a
+    month" over the months of its history from its first spending to its last, the word with
+    "moves 6%" and its sentence;
     "Each month" (bars, series 1, a dashed "Average" line, both in the legend, the month's
     note in its tooltip); the numbers
     in a row (average, median, lowest month, highest month, spread); "How the months spread"
