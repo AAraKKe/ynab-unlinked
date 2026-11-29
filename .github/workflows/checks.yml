@@ -1,4 +1,4 @@
-name: PR Checks
+name: Checks
 
 on:
   # Every pull request, whatever its base: a PR stacked on a feature branch is checked too
@@ -39,9 +39,8 @@ jobs:
       - name: Check every fragment is named after its PR
         run: uv run --no-sync poe tc-names
 
-  pr-checks:
-    # The ubuntu job keeps its plain "PR checks" name so a required check by that name still matches
-    name: PR checks${{ matrix.os == 'macos-latest' && ' (macOS)' || '' }}${{ matrix.python != '3.13' && format(' (Python {0})', matrix.python) || '' }}
+  tests:
+    name: Tests (${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -83,7 +82,7 @@ jobs:
   # The one check to require before merging: it stays the same when the matrix changes
   all-checks:
     name: All checks
-    needs: [changelog, pr-checks]
+    needs: [changelog, tests]
     # Always: a job skipped because one it needs failed counts as passed
     if: always()
     runs-on: ubuntu-latest
@@ -91,9 +90,9 @@ jobs:
       - name: Fail unless every check passed
         env:
           CHANGELOG: ${{ needs.changelog.result }}
-          CHECKS: ${{ needs.pr-checks.result }}
+          TESTS: ${{ needs.tests.result }}
           EVENT: ${{ github.event_name }}
         run: |
-          echo "Changelog: $CHANGELOG, PR checks: $CHECKS"
-          [ "$CHECKS" = success ]
+          echo "Changelog: $CHANGELOG, tests: $TESTS"
+          [ "$TESTS" = success ]
           [ "$CHANGELOG" = success ] || { [ "$EVENT" = push ] && [ "$CHANGELOG" = skipped ]; }
