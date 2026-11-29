@@ -8,7 +8,14 @@ import pytest
 from nicegui import core, run, ui
 from nicegui.testing.general import prepare_simulation
 
-from tests.helpers.web import BASE_URL, PORT, TOKEN, User, fresh_nicegui
+from tests.helpers.web import (
+    BASE_URL,
+    PORT,
+    TOKEN,
+    User,
+    finish_background_work,
+    fresh_nicegui,
+)
 from tests.helpers.ynab_api import YnabClientStub
 from ynab_unlinked.__about__ import __version__
 from ynab_unlinked.web import app as web_app
@@ -80,6 +87,8 @@ async def guest(
                     browser.check_raised()
         finally:
             os.environ.pop("NICEGUI_USER_SIMULATION", None)
+            # Before the config, the keychain and YUL_HOME of this test are undone
+            await finish_background_work()
 
 
 @pytest.fixture

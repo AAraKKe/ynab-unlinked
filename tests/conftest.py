@@ -8,7 +8,7 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from typer.testing import CliRunner as TyperRunner
 
-from tests.helpers import assets
+from tests.helpers import assets, isolation
 from tests.helpers.config import ConfigFiles
 from tests.helpers.keychain import MemoryKeyring
 from tests.helpers.types import CliRunner
@@ -24,17 +24,37 @@ from ynab_unlinked.main import app
 from ynab_unlinked.store import store_path
 from ynab_unlinked.ynab_api import Client
 
+# For the whole process and never undone, so work that outlives a test finds no real data
+isolation.isolate()
+
 # Sets a scratch storage path for NiceGUI and provides its simulated `User` (tests/web)
 pytest_plugins = ["nicegui.testing.user_plugin"]
 
 
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """What reached for real data after the last test fails the run too."""
+    if isolation.refused:
+        print("\nReached for the yul of this computer:", *isolation.refused, sep="\n  ")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 @pytest.fixture(autouse=True)
-def yul_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def real_data() -> Generator[None]:
+    """Fails the test during which something reached for real data. It was refused
+    (`isolation`), but the app may have caught the error and carried on."""
+    yield
+    reached, isolation.refused[:] = list(isolation.refused), []
+    assert not reached, f"Reached for the yul of this computer: {reached}"
+
+
+@pytest.fixture(autouse=True)
+def yul_home(real_data: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Every file yul reads or writes lives under a scratch `YUL_HOME` for every test.
 
     The code honours `YUL_HOME` everywhere, so a test that skips the other fixtures, or a
     module that imports a path function the fixtures do not patch, still never reaches the
-    real config, budget copy, preferences or keychain item.
+    real config, budget copy, preferences or keychain item. When the test ends it goes back
+    to the scratch one of the process (`isolation`), never to the real one.
     """
     home = tmp_path / "data"
     monkeypatch.setenv(HOME_ENV, str(home))
@@ -56,14 +76,14 @@ def downloads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture(autouse=True)
 def no_keychain() -> Generator[None]:
     """Tests never touch the real keychain: the token stays in the config file as plain text
-    unless the test asks for `memory_keychain`."""
+    unless the test asks for `memory_keychain`. After the test there is no keychain either:
+    a config loaded then, with its token in the file, would move it to one."""
     import keyring
     from keyring.backends import fail
 
-    previous = keyring.get_keyring()
     keyring.set_keyring(fail.Keyring())
     yield
-    keyring.set_keyring(previous)
+    keyring.set_keyring(fail.Keyring())
 
 
 @pytest.fixture

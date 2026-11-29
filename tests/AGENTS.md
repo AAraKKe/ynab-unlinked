@@ -57,6 +57,10 @@ fixes. What keeps the suite that way:
   test that leaves one there; a test about such a failure asserts on `user.raised` and
   clears it. What a handler sends to the browser besides the page (`ui.run_javascript`) is
   in `user.scripts`: assert on it, a script that was never sent leaves nothing on screen.
+- **A test ends once the app is done.** The browser fixtures wait for the threads of
+  `run.io_bound` before the config and the keychain of the test are undone
+  (`finish_background_work`), and fail when one never ends. Still wait for what the app says
+  after a save: the file on disk is right a moment before the save is over.
 - **No real time, no real machine.** Dates come from `today`, intervals are module
   constants a test patches down, and the autouse fixtures keep every test off the real
   config, keychain, PyPI and disk (`yul_home`, `no_keychain`, `no_newer_yul`,
@@ -66,6 +70,25 @@ fixes. What keeps the suite that way:
 
 When a flaky test shows that one of these tools is missing or too weak, the change that
 fixes the test adds the tool, a test of the tool, and a line here.
+
+## Nothing real is ever touched
+
+A hard rule of the project. On 2026-11-29 a test ended while the app was still reloading the
+config in a thread. The fixtures that kept it off the real config were undone under that
+thread, which saved the test's settings and token over the developer's own.
+
+Fixtures cannot keep that promise: they end, threads do not. `tests/helpers/isolation.py`
+runs once, as the root conftest is imported, and is never undone:
+
+- `YUL_HOME` is a scratch folder for the process. The `yul_home` fixture sets one per test, and
+  its end goes back to that folder.
+- The only keychain is one that refuses everything, for subprocesses too. A real one cannot
+  be set.
+- An audit hook refuses to open, change or remove anything in yul's real folders, from any
+  thread, and the run fails even when the app caught the error.
+
+`tests/test_isolation.py` tests each one. A test that has to leave `YUL_HOME` unset may read
+the paths yul works out, never use them.
 
 ## What a test must do
 
@@ -106,6 +129,8 @@ a regression being pinned, a workaround. Test names carry the intent; keep them 
 
 ## Fixtures and helpers to reach for
 
+- `real_data` (root conftest, autouse) fails the test during which something reached for real
+  data (`isolation.refused`).
 - `yul_home` (root conftest, autouse) sets `YUL_HOME` to a folder under `tmp_path` for every
   test, so no test reaches the real config, budget copy, preferences or keychain item, even
   without the fixtures below. `keychain.service_name()` follows it; never cache it.

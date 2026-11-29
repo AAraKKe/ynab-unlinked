@@ -6,13 +6,17 @@ through the YNAB API. `yul app` serves the same features as a local web app.
 
 ## Hard rules
 
-Two rules hold whatever else is going on. Neither is traded for speed or for a green check.
+Three rules hold whatever else is going on. None is traded for speed or for a green check.
 
 - **No flaky tests.** A test passes every time, on every machine, in any order, or it is
   broken. One that fails now and then is fixed before anything else merges, never rerun
   until green, skipped, marked, given a longer timeout or a sleep. If it cannot be made to
   fail every time, or cannot be written properly, with the tools the suite has, the tool
   is what is missing: build it in the same change (`tests/AGENTS.md`, "No flaky tests").
+- **Tests never reach the yul of the computer they run on.** Not its settings, its budget
+  copy or its keychain, whatever a test or a thread it left behind does. It holds for the
+  whole process (`tests/helpers/isolation.py`), not by a fixture that is undone when a test
+  ends. Never weaken it; a test refused by it is a test to fix.
 - **Fix root causes, not consequences.** When something breaks, find why it could break
   and close that, so the whole class of failure is gone: the helper that let the mistake
   through, the check CI did not run, the contract that was not written down. A change that
