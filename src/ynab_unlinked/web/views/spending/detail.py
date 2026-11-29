@@ -2,12 +2,11 @@
 the numbers behind its word.
 
 It slides in over the chart from the right; the back arrow brings the chart back. Everything
-is over the category's life in the range (its first month of spending to its last); the range
-itself is the page's, so changing it updates the detail in place. What it says depends on
-what the category is (`data.story`): a month for one spent every month, a charge for a lumpy
-one whose charges are about the same, the biggest month for any other lumpy one and for a
-spiky one, each with what to set aside for it; lumpy and spiky over their history, since the
-quiet months are part of how they spend.
+is over the category's history, whatever range the page shows: one month of it says nothing
+on its own. The month still running is a faded bar after it when it is the range. What it says
+depends on what the category is (`data.story`): a month for one spent every month, a charge
+for a lumpy one whose charges are about the same, the biggest month for any other lumpy one
+and for a spiky one, each with what to set aside for it.
 """
 
 from __future__ import annotations
@@ -82,6 +81,7 @@ def category_detail(
                 told.line_value,
                 line=told.line,
                 notes=flow.notes,
+                running=told.running,
             ),
             DETAIL_HEIGHT,
         ).mark("detail-chart")
@@ -95,7 +95,7 @@ def category_detail(
         if not told.histogram:  # a few charges among quiet months: there is no spread to show
             return
         ui.label("How the months spread").classes("yul-section")
-        bins = [(b.low, b.high, b.months) for b in data.histogram(told.life.spent)]
+        bins = [(b.low, b.high, b.months) for b in data.histogram(told.histogram)]
         chart(histogram_options(bins, palette, currency_format), HISTOGRAM_HEIGHT).mark(
             "detail-histogram"
         )

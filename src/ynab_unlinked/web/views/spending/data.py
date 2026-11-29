@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import statistics
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from ynab_unlinked.config import LatestConfig
@@ -174,29 +174,36 @@ def histogram(values: Sequence[int], bins: int | None = None) -> list[Bin]:
 
 @dataclass(frozen=True)
 class Life:
-    """A category's months from its first spending to its last in the range: what its detail
-    shows and its word is worked out on."""
+    """Months in a row of a category, and what it spent in each."""
 
     months: tuple[dt.date, ...]
     spent: tuple[int, ...]
 
 
-def life(trend: CategoryTrend, flow: CashFlow) -> Life:
-    months = [month.month for month in flow.measured]
-    active = [index for index, value in enumerate(trend.spent) if value > 0]
-    if not active:
-        return Life(tuple(months), trend.spent)
-    first, last = active[0], active[-1] + 1
-    return Life(tuple(months[first:last]), trend.spent[first:last])
-
-
-def charges(trend: CategoryTrend, flow: CashFlow) -> Life:
-    """A category's history from its first spending to now: the months it spent in and the
-    quiet ones between and after them, whatever range the page shows."""
+def history(trend: CategoryTrend, flow: CashFlow) -> Life:
+    """A category's complete months from its first spending to now: the ones it spent in and
+    the quiet ones between and after them, whatever range the page shows. The range's months
+    when it spent nothing before them."""
     active = [index for index, value in enumerate(trend.past) if value > 0]
     if not active:
-        return life(trend, flow)
+        return Life(tuple(month.month for month in flow.measured), trend.spent)
     return Life(tuple(flow.history[active[0] :]), trend.past[active[0] :])
+
+
+def life(trend: CategoryTrend, flow: CashFlow) -> Life:
+    """The months of its history up to the last one it spent in: what its word is worked out
+    on. The months after it stopped (a flat left, a gym dropped) are not quiet ones."""
+    since = history(trend, flow)
+    active = [index for index, value in enumerate(since.spent) if value > 0]
+    last = active[-1] + 1 if active else len(since.spent)
+    return Life(since.months[:last], since.spent[:last])
+
+
+def so_far(trend: CategoryTrend, flow: CashFlow) -> int | None:
+    """What it spent in the month still running, when that is the range and there is a history
+    to read it against."""
+    has_past = any(value > 0 for value in trend.past)
+    return trend.spent[-1] if flow.running_only and has_past else None
 
 
 def every_text(every: float) -> str:
@@ -248,13 +255,17 @@ class Story:
     months to say."""
     section: str
     life: Life
-    """The months the chart draws: the range's for a category spent every month, its history
-    since the first charge for one spent every so often."""
+    """The months the chart draws: its history, whatever the range, and the month still
+    running when that is the range."""
+    running: bool
+    """The last of them is the month still running: drawn faded, in no other number but its
+    own row."""
     line: str
     """The name of the chart's dashed line, drawn at `line_value`."""
     line_value: float
     rows: tuple[tuple[str, str], ...]
-    histogram: bool
+    histogram: tuple[int, ...]
+    """The months whose spread is drawn; none for a few charges among quiet months."""
 
 
 def _month(month: dt.date) -> str:
@@ -267,12 +278,22 @@ def _last_spent(shown: Life) -> str:
 
 
 def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> Story:
-    """Tell `trend` the way its word asks for. `money` formats milliunits."""
+    """Tell `trend` the way its word asks for, over its history: the word comes from it, and a
+    month only says something next to the others. `money` formats milliunits."""
+    told = _told(trend, flow, money)
+    if (current := so_far(trend, flow)) is None:
+        return told
+    drawn = Life((*told.life.months, flow.months[-1].month), (*told.life.spent, current))
+    return replace(told, life=drawn, rows=(("This month", money(current)), *told.rows))
+
+
+def _told(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> Story:
+    """The story of a category's complete months."""
     label = trend.volatility.label
     beat = rhythm(trend.past)
-    since = charges(trend, flow)
-    ranged = life(trend, flow)
-    numbers = stats(ranged.spent)
+    since = history(trend, flow)
+    lived = life(trend, flow).spent
+    numbers = stats(lived)
     every_month = (
         ("Average", money(round(numbers.mean))),
         ("Median", money(round(numbers.median))),
@@ -293,6 +314,7 @@ def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> 
             ),
             section="Each charge",
             life=since,
+            running=flow.running_only,
             line="Set aside a month",
             line_value=beat.set_aside,
             rows=(
@@ -302,7 +324,7 @@ def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> 
                 ("Set aside", aside),
                 ("Last one", _last_spent(since)),
             ),
-            histogram=False,
+            histogram=(),
         )
     if label in ("lumpy", "spiky") and since.spent:
         months, total = len(since.spent), sum(since.spent)
@@ -316,6 +338,7 @@ def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> 
             ),
             section="Each month",
             life=since,
+            running=flow.running_only,
             line="Set aside a month",
             line_value=aside,
             rows=(
@@ -325,7 +348,7 @@ def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> 
                 ("Set aside", money(round(aside))),
                 ("Last one", _last_spent(since)),
             ),
-            histogram=False,
+            histogram=(),
         )
     if label == "steady":
         guide = (
@@ -341,15 +364,17 @@ def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> 
         )
     elif beat.charges == 1:
         # Bought once: neither a month nor something to plan for
+        once = "Spent once" if so_far(trend, flow) is None else "Spent once before"
         return Story(
             figure=f"{money(round(beat.charge))} once",
-            guide=(f"Spent once, in {_last_spent(since)}.", "", "Nothing to plan for yet."),
+            guide=(f"{once}, in {_last_spent(since)}.", "", "Nothing to plan for yet."),
             section="Each month",
-            life=ranged,
+            life=since,
+            running=flow.running_only,
             line="Average",
             line_value=numbers.mean,
             rows=every_month,
-            histogram=False,
+            histogram=(),
         )
     else:
         guide = None
@@ -357,9 +382,10 @@ def story(trend: CategoryTrend, flow: CashFlow, money: Callable[[int], str]) -> 
         figure=month_figure,
         guide=guide,
         section="Each month",
-        life=ranged,
+        life=since,
+        running=flow.running_only,
         line="Average",
         line_value=numbers.mean,
         rows=every_month,
-        histogram=len(ranged.spent) > 1,
+        histogram=lived if len(lived) > 1 else (),
     )

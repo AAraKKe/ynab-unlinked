@@ -1333,6 +1333,7 @@ body.body--light .yul-imp-body { background: rgba(15, 23, 42, .03); }
 .yul-sp-side { overflow: hidden; }
 .yul-sp-detail { animation: yul-slide .3s var(--ease) both; }
 .yul-sp-numbers { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 14px; margin: 8px 0 2px; }
+.yul-sp-numbers:has(> :nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .yul-nowrap { white-space: nowrap; }
 .yul-sp-filter { width: 240px; margin-top: 4px; }
 .yul-sp-group { padding: 4px 6px; margin: 0 -6px; border-radius: 8px; cursor: pointer; outline: none; }

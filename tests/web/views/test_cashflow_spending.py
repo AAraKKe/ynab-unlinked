@@ -33,6 +33,7 @@ from ynab_unlinked.core.cashflow import CashFlow, CategoryTrend, FlowMonth, Vola
 from ynab_unlinked.store import Store
 from ynab_unlinked.web import theme
 from ynab_unlinked.web.components.cashflow_chart import (
+    RUNNING_OPACITY,
     WORD_OPACITY,
     income_spending_options,
     word_color,
@@ -322,7 +323,8 @@ async def test_a_row_shows_its_category_in_the_charts_place_until_back(
     assert texts(user, "detail-title") == "Bills / 🏠 Rent"
     assert texts(user, "detail-stats").startswith("Average 1,000.00€ Median 1,000.00€")
     months = user.find(marker="detail-chart").elements.pop()
-    assert months.options["series"][0]["data"] == [1_000.0] * 11
+    # The whole history, not the eleven complete months of the range
+    assert months.options["series"][0]["data"] == [1_000.0] * 12
 
     # A new range keeps it open and updates it
     user.find(marker="range-6M").click()
@@ -512,6 +514,19 @@ async def test_spending_shows_the_running_month_so_far(
     # Eleven months of the same rent behind it: steady, though the range is one month
     assert "steady" in texts(user, f"category-{RENT}")
 
+    # Its dot shows that history, with this month faded after it
+    dots = user.find(marker="sp-scatter")
+    dots.trigger("componentClick", {"componentType": "series", "dataIndex": 0})
+
+    await user.should_see(marker="category-detail", retries=20)
+    assert texts(user, "detail-figure") == "1,000.00€ a month"
+    assert texts(user, "detail-stats").startswith("This month 1,000.00€ Average 1,000.00€")
+    chart = user.find(marker="detail-chart").elements.pop()
+    *complete, running = chart.options["series"][0]["data"]
+    assert complete == [1_000.0] * 12
+    assert running == {"value": 1_000.0, "itemStyle": {"opacity": RUNNING_OPACITY}}
+    await user.should_see(marker="detail-histogram")
+
 
 async def test_a_dot_of_the_scatter_is_in_the_colour_of_its_word(
     synced: Store, no_sync, user: User
@@ -621,12 +636,21 @@ def euros(milliunits: int) -> str:
     return f"{milliunits / 1000:,.2f}€"
 
 
-def told(label: str | None, spent: list[int], past: list[int] | None = None) -> spending.Story:
+def told(
+    label: str | None,
+    spent: list[int],
+    past: list[int] | None = None,
+    *,
+    running: int | None = None,
+) -> spending.Story:
     """The story of a category that spent `spent` in the range's months (the last of the
-    history `past`, which is the range when not given)."""
+    history `past`, which is the range when not given). With `running` the range is the month
+    still running, which spent that much so far, and `spent` the history before it."""
     past = spent if past is None else past
     history = tuple(month_ago(months, 1) for months in range(len(past), 0, -1))
     months = tuple(FlowMonth(month, 0, 0, True) for month in history[-len(spent) :])
+    if running is not None:
+        spent, months = [running], (FlowMonth(month_ago(0, 1), 0, 0, False),)
     category = CategoryTrend(
         "c", "C", "G", tuple(spent), Volatility(0, 1.0, label, 0), past=tuple(past)
     )
@@ -643,7 +667,8 @@ def test_a_steady_category_is_a_month_and_its_average_covers_it():
         "Set aside 1,000.00€ a month",
         "and it is covered.",
     )
-    assert (story.section, story.line, story.histogram) == ("Each month", "Average", True)
+    assert (story.section, story.line) == ("Each month", "Average")
+    assert story.histogram == (1_000_000,) * 6
     assert story.rows[0] == ("Average", "1,000.00€")
 
 
@@ -697,7 +722,7 @@ def test_a_lumpy_category_of_unlike_purchases_is_not_told_as_a_charge():
         "Set aside 4.97€ a month",
         "to cover months like these.",
     )
-    assert (story.line, story.histogram) == ("Set aside a month", False)
+    assert (story.line, story.histogram) == ("Set aside a month", ())
 
 
 def test_a_spiky_category_is_its_biggest_month_and_what_covers_months_like_it():
@@ -720,7 +745,71 @@ def test_a_spiky_category_is_its_biggest_month_and_what_covers_months_like_it():
         ("Set aside", "860.25€"),
         ("Last one", f"{month_ago(4, 1):%b %Y}"),
     )
-    assert (story.line, story.histogram) == ("Set aside a month", False)
+    assert (story.line, story.histogram) == ("Set aside a month", ())
+
+
+# What a category of each word spent in twelve months
+PAST = {
+    "steady": [1_000_000] * 12,
+    "variable": [200_000, 500_000, 300_000, 400_000, 600_000, 400_000] * 2,
+    "spiky": [0, 0, 129_000, 0, 0, 0, 6_753_000, 0, 0, 0, 0, 0],
+    "lumpy": [171_000, *[0] * 10, 171_000],
+    None: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 300_000, 280_000],
+}
+
+
+@pytest.mark.parametrize("label", PAST)
+def test_every_category_is_told_over_its_history_whatever_the_range(label: str | None):
+    past = PAST[label]
+    first = next(index for index, value in enumerate(past) if value)
+
+    short, whole = told(label, past[-1:], past), told(label, past)
+
+    assert short.life.spent == tuple(past[first:])
+    assert short == whole
+
+
+@pytest.mark.parametrize("label", PAST)
+def test_the_month_still_running_is_read_against_the_history(label: str | None):
+    past = told(label, PAST[label])
+
+    story = told(label, PAST[label], running=90_000)
+
+    # A bar after the history, faded, and its own row; no other number counts it
+    assert story.life.spent == (*past.life.spent, 90_000)
+    assert story.life.months == (*past.life.months, month_ago(0, 1))
+    assert (past.running, story.running) == (False, True)
+    assert story.rows == (("This month", "90.00€"), *past.rows)
+    assert (story.figure, story.guide, story.line_value, story.histogram) == (
+        past.figure,
+        past.guide,
+        past.line_value,
+        past.histogram,
+    )
+
+
+def test_a_category_that_stopped_is_averaged_until_its_last_month():
+    story = told("steady", [1_000_000] * 8 + [0] * 4)
+
+    assert story.figure == "1,000.00€ a month"
+    assert story.life.spent == (*[1_000_000] * 8, 0, 0, 0, 0)
+    assert story.histogram == (1_000_000,) * 8
+
+
+def test_a_category_first_spent_this_month_shows_that_month():
+    story = told(None, [], [], running=90_000)
+
+    assert (story.life.spent, story.running) == ((90_000,), True)
+    assert "This month" not in dict(story.rows)
+
+
+def test_something_bought_once_before_this_month_is_not_bought_once():
+    story = told(None, [0, 0, 2_000_000, 0, 0, 0], running=90_000)
+
+    assert story.figure == "2,000.00€ once"
+    assert story.guide is not None
+    assert story.guide[0] == f"Spent once before, in {month_ago(4, 1):%b %Y}."
+    assert story.life.spent == (2_000_000, 0, 0, 0, 90_000)
 
 
 def test_something_bought_once_is_not_a_month():
