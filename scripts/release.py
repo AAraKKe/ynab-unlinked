@@ -3,10 +3,11 @@
 Run it through poe from a clean checkout: `uv run poe release 1.1.0 [-m MESSAGE]`.
 
 It branches `release-X.Y.Z` from the latest `origin/main`, sets the version with
-`uv version`, folds the pending changelog fragments into CHANGELOG.md, commits, pushes and
-opens the PR with `gh`. Every check runs before anything changes, so a refusal leaves the
-checkout as it was. Tagging stays manual: after the merge, push `yul-X.Y.Z` on the merge
-commit and the release workflow publishes.
+`uv version`, writes the `bumped` fragment of each dependabot PR merged since the last
+release, folds the pending changelog fragments into CHANGELOG.md, commits, pushes and opens
+the PR with `gh`. Every check runs before anything changes, so a refusal leaves the checkout
+as it was. Tagging stays manual: after the merge, push `yul-X.Y.Z` on the merge commit and
+the release workflow publishes.
 """
 
 from __future__ import annotations
@@ -20,6 +21,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = ROOT / "CHANGELOG.md"
+FRAGMENTS = ROOT / "changelog"
+BUMP_AUTHOR = "dependabot[bot]"
+MERGED_RE = re.compile(r"^(?P<title>.+) \(#(?P<number>\d+)\)$")
+"""The subject of a squashed PR."""
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -42,6 +47,22 @@ def check_newer(new: str, current: str) -> None:
 def pending_fragments(names: list[str]) -> list[str]:
     """The fragment files among the entries of `changelog/`, leaving out the template."""
     return sorted(n for n in names if n and not n.startswith("_template"))
+
+
+def bump_fragments(subjects: list[str], existing: list[str]) -> dict[str, str]:
+    """The fragments (name: text) of the dependabot PRs whose squashed commits have `subjects`,
+    but for the ones `existing` already has.
+
+    They are written here and not in the PR: a commit the workflow adds to a dependabot branch
+    is pushed with the workflow's own token, so no check runs on it and the PR could be merged
+    with nothing having tested it.
+    """
+    merged = [match for subject in subjects if (match := MERGED_RE.match(subject))]
+    return {
+        name: f"{match['title']}\n"
+        for match in merged
+        if (name := f"{match['number']}.bumped.md") not in existing
+    }
 
 
 def changelog_section(changelog: str, version: str) -> str:
@@ -118,7 +139,7 @@ def release(version: str, message: str) -> str:
     branch = f"release-{version}"
     preflight(version, branch)
 
-    run("git", "fetch", "origin", "main")
+    run("git", "fetch", "--tags", "origin", "main")
     current = run("git", "show", "origin/main:pyproject.toml")
     match = re.search(r'^version = "([^"]+)"', current, re.MULTILINE)
     if match is None:
@@ -126,12 +147,21 @@ def release(version: str, message: str) -> str:
     check_newer(version, match.group(1))
 
     listing = run("git", "ls-tree", "--name-only", "origin/main", "changelog/")
-    if not pending_fragments([Path(n).name for n in listing.splitlines()]):
+    pending = pending_fragments([Path(n).name for n in listing.splitlines()])
+    last = run("git", "describe", "--tags", "--abbrev=0", "--match", "yul-*", "origin/main")
+    bumps = run(
+        "git", "log", "--format=%s", "--fixed-strings", f"--author={BUMP_AUTHOR}",
+        f"{last}..origin/main",
+    )  # fmt: skip
+    written = bump_fragments(bumps.splitlines(), pending)
+    if not pending and not written:
         raise ReleaseError("origin/main has no pending changelog fragment, nothing to release")
 
     run("git", "switch", "--no-track", "-c", branch, "origin/main")
     try:
         run("uv", "version", version)
+        for name, text in written.items():
+            (FRAGMENTS / name).write_text(text)
         run("uv", "run", "towncrier", "build", "--yes", "--version", version)
         notes = changelog_section(CHANGELOG.read_text(), version)
         run("git", "add", "-A", "pyproject.toml", "uv.lock", "CHANGELOG.md", "changelog")

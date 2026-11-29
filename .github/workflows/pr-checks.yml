@@ -4,8 +4,41 @@ on:
   # Every pull request, whatever its base: a PR stacked on a feature branch is checked too
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  # Two PRs that pass on their own can break main together
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
+  # A job of its own: a missing fragment must not keep the tests from running
+  changelog:
+    name: Changelog
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # The release script writes the fragments of dependabot's PRs
+      - name: Check the PR has a changelog fragment
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        run: uv run --no-sync poe tc-exists
+
+      - name: Check every fragment is named after its PR
+        run: uv run --no-sync poe tc-names
+
   pr-checks:
     # The ubuntu job keeps its plain "PR checks" name so a required check by that name still matches
     name: PR checks${{ matrix.os == 'macos-latest' && ' (macOS)' || '' }}${{ matrix.python != '3.13' && format(' (Python {0})', matrix.python) || '' }}
@@ -30,9 +63,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - name: Run towncrier check
-        run: uv run --no-sync poe tc-check
-
       - name: Run ruff lint
         run: uv run --no-sync poe lint
 
@@ -49,3 +79,21 @@ jobs:
       # a fast machine and fails now and then on a busy one. Slowed, it fails every time.
       - name: Run web tests with slow off-loop work
         run: uv run --no-sync poe races
+
+  # The one check to require before merging: it stays the same when the matrix changes
+  all-checks:
+    name: All checks
+    needs: [changelog, pr-checks]
+    # Always: a job skipped because one it needs failed counts as passed
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every check passed
+        env:
+          CHANGELOG: ${{ needs.changelog.result }}
+          CHECKS: ${{ needs.pr-checks.result }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "Changelog: $CHANGELOG, PR checks: $CHECKS"
+          [ "$CHECKS" = success ]
+          [ "$CHANGELOG" = success ] || { [ "$EVENT" = push ] && [ "$CHANGELOG" = skipped ]; }
