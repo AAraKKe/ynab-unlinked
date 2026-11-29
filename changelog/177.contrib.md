@@ -1,0 +1,1 @@
+The tests run on every dependency update and on every push to `main`: the changelog check is a job of its own, and `poe release` writes the notes of dependabot's PRs instead of a workflow pushing them to the PR, where no check ran on them.

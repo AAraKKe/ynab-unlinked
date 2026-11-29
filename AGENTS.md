@@ -126,7 +126,11 @@ uv run --with playwright python scripts/readme_screenshots.py  # README screensh
 uv run python scripts/readme_screenshots.py --demo            # the app on that budget, to click around
 ```
 
-CI runs the checks, the changelog check and both test runs on every PR, after `uv sync --locked`. See `tests/AGENTS.md` for test conventions.
+CI runs the checks and both test runs on every PR and on every push to `main`, after `uv sync
+--locked`, and the changelog check on every PR in a job of its own, so a missing fragment never
+hides whether the tests pass. The "All checks" job passes only when all of them do: it is the
+one to require. Nothing pushes commits to a PR from a workflow: GitHub runs no checks on them.
+See `tests/AGENTS.md` for test conventions.
 
 ## Web app
 
@@ -164,7 +168,8 @@ never offers to: the install is from source.
   - `bugfix`: undesired behaviour corrected.
   - `removed`: feature removed (should have been `deprecated` in a previous release).
   - `deprecated`: feature still present but warns about removal.
-  - `bumped`: dependency updates (dependabot creates these automatically).
+  - `bumped`: dependency updates. A dependabot PR carries none: `poe release` writes the ones
+    of the bumps merged since the last release.
   - `doc`: documentation changes.
   - `contrib`: contributor experience (tests, checks, CI, tooling).
   - `misc`: anything that fits nowhere else.

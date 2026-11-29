@@ -457,7 +457,7 @@ def _option_annotation(option: LoaderOption) -> Any:
     if choices := [choice for choice in option.choices or () if choice != AUTO]:
         # An enum is what Typer lists as `<es|en|pt>`; left out, the value is read from the file.
         # It is built from the bank's choices at runtime, so it is no type a checker can read.
-        values = StrEnum(option.key.title(), {choice: choice for choice in choices})  # ty: ignore[mismatched-type-name]
+        values = StrEnum(option.key.title(), {choice: choice for choice in choices})
         return Annotated[values | None, flags]  # ty: ignore[invalid-type-form]
     return Annotated[str | None, flags]
 

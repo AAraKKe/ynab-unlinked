@@ -41,6 +41,18 @@ def test_pending_fragments_leaves_out_the_template():
     assert release.pending_fragments(names) == ["+slug.added.md", "121.contrib.md"]
 
 
+def test_a_dependabot_pr_gets_a_fragment_unless_it_has_one():
+    subjects = [
+        "Bump the python-dependencies group with 2 updates (#174)",
+        "Bump astral-sh/setup-uv from 10.3.3 to 10.4.0 (#169)",
+        "A commit that is no pull request",
+    ]
+
+    assert release.bump_fragments(subjects, ["169.bumped.md", "174.contrib.md"]) == {
+        "174.bumped.md": "Bump the python-dependencies group with 2 updates\n"
+    }
+
+
 def test_changelog_section_is_the_text_under_the_version_heading():
     section = release.changelog_section(CHANGELOG, "1.1.0")
 
@@ -61,6 +73,17 @@ def test_pr_body_carries_the_notes_and_the_tag_to_push():
     assert "git push origin yul-1.1.0" in body
 
 
+LAST_TAG = ("git", "describe", "--tags", "--abbrev=0", "--match", "yul-*", "origin/main")
+BUMPS = (
+    "git",
+    "log",
+    "--format=%s",
+    "--fixed-strings",
+    "--author=dependabot[bot]",
+    "yul-1.0.0..origin/main",
+)
+
+
 class FakeGit:
     """Answers `run` like a checkout where every check passes, recording the commands."""
 
@@ -71,6 +94,7 @@ class FakeGit:
         self.answers = {
             ("git", "show", "origin/main:pyproject.toml"): 'name = "x"\nversion = "1.0.0"\n',
             ("git", "ls-tree", "--name-only", "origin/main", "changelog/"): changelog_listing,
+            LAST_TAG: "yul-1.0.0",
         }
 
     def __call__(self, *cmd: str) -> str:
@@ -91,6 +115,9 @@ def fake_git(monkeypatch: pytest.MonkeyPatch, tmp_path) -> FakeGit:
     changelog = tmp_path / "CHANGELOG.md"
     changelog.write_text(CHANGELOG)
     monkeypatch.setattr(release, "CHANGELOG", changelog)
+    fragments = tmp_path / "changelog"
+    fragments.mkdir()
+    monkeypatch.setattr(release, "FRAGMENTS", fragments)
     return fake
 
 
@@ -150,6 +177,28 @@ def test_release_refuses_when_main_has_no_fragment(fake_git: FakeGit):
         release.release("1.1.0", "Release 1.1.0")
 
     assert not fake_git.ran("git", "switch")
+
+
+def test_the_bumps_since_the_last_release_are_written_before_the_changelog_is_built(
+    fake_git: FakeGit, monkeypatch: pytest.MonkeyPatch
+):
+    """With nothing else pending: a release of dependency updates alone is one too."""
+    fake_git.answers[("git", "ls-tree", "--name-only", "origin/main", "changelog/")] = (
+        "changelog/_template.jinja"
+    )
+    fake_git.answers[BUMPS] = "Bump nicegui from 4.0.0 to 4.1.0 (#174)"
+    built: list[dict[str, str]] = []
+
+    def run(*cmd: str) -> str:
+        if "towncrier" in cmd:
+            built.append({path.name: path.read_text() for path in release.FRAGMENTS.iterdir()})
+        return fake_git(*cmd)
+
+    monkeypatch.setattr(release, "run", run)
+
+    release.release("1.1.0", "Release 1.1.0")
+
+    assert built == [{"174.bumped.md": "Bump nicegui from 4.0.0 to 4.1.0\n"}]
 
 
 def test_a_failure_after_the_branch_says_how_to_start_over(
