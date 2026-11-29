@@ -161,4 +161,6 @@ async def test_return_chips_follow_asset_accounts_and_save_a_change(
 
     user.find(marker=f"return-{savings}").click()
 
-    await eventually(lambda: get_config().finances.returns == {savings: True})
+    # Said once the save is done: on disk it is a moment earlier
+    await user.should_see("Showing the return of 💰 Savings")
+    assert get_config().finances.returns == {savings: True}

@@ -1,10 +1,15 @@
 """The simulated browser the web tests share (`tests.helpers.web.User`)."""
 
+import asyncio
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
-from nicegui import ui
+from nicegui import run, ui
 
 from tests.helpers import web
-from tests.helpers.web import User, eventually
+from tests.helpers.web import WAIT_SECONDS, User, eventually, finish_background_work
 from ynab_unlinked.config import LatestConfig
 from ynab_unlinked.web import shell
 
@@ -79,3 +84,52 @@ async def test_a_script_sent_to_the_browser_is_kept(shown: User):
     shown.find(marker="scroll").click()
 
     await eventually(lambda: "scrollTo(0, 0)" in shown.scripts)
+
+
+# ---- work of the app that is still running when a test ends -----------------------------------
+
+
+@pytest.fixture
+def pool(monkeypatch: pytest.MonkeyPatch) -> ThreadPoolExecutor:
+    executor = ThreadPoolExecutor()
+    monkeypatch.setattr(run, "thread_pool", executor)
+    return executor
+
+
+async def test_the_end_of_a_test_waits_for_the_work_off_the_loop(pool: ThreadPoolExecutor):
+    release, finished = threading.Event(), threading.Event()
+    pool.submit(lambda: (release.wait(WAIT_SECONDS), finished.set()))
+
+    waiting = asyncio.create_task(finish_background_work())
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    release.set()
+    await waiting
+
+    assert finished.is_set()
+
+
+async def test_work_that_never_ends_fails_the_test(pool: ThreadPoolExecutor):
+    release = threading.Event()
+    pool.submit(release.wait, WAIT_SECONDS)
+
+    with pytest.raises(AssertionError, match="still running off the loop"):
+        await finish_background_work(seconds=0.02)
+
+    release.set()
+
+
+@pytest.fixture
+def work_done() -> Iterator[threading.Event]:
+    """Requested before `user`, so it ends after it, as the config of the test does."""
+    done = threading.Event()
+    yield done
+    assert done.is_set(), "The browser's fixture ended with the app still at work"
+
+
+async def test_the_browser_ends_once_the_app_is_done(work_done: threading.Event, user: User):
+    release = threading.Event()
+    run.thread_pool.submit(lambda: (release.wait(WAIT_SECONDS), work_done.set()))
+
+    # After the test: its fixture is what waits
+    asyncio.get_running_loop().call_later(0.05, release.set)

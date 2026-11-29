@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import httpx
-from nicegui import ElementFilter, ui
+from nicegui import ElementFilter, run, ui
 from nicegui.testing import User as NiceGUIUser
 from nicegui.testing.general import nicegui_reset_globals
 from pytest_mock import MockerFixture
@@ -66,6 +66,23 @@ async def eventually(check: Callable[[], bool]) -> None:
     """Wait for a background handler (a click that reads the store or saves) to finish."""
     await _poll(check, WAIT_SECONDS)
     assert check()
+
+
+async def finish_background_work(seconds: float = WAIT_SECONDS) -> None:
+    """Wait for the threads of `run.io_bound` to end, and fail if one does not.
+
+    A test that waits for what is on disk can end while the app still works in a thread (it
+    reloads the config after saving it). NiceGUI's reset drops the pool without waiting, so
+    that work went on with the fixtures of the test already undone.
+    """
+    pool = run.thread_pool
+    pool.shutdown(wait=False, cancel_futures=True)
+
+    def ended() -> bool:
+        return not any(thread.is_alive() for thread in pool._threads)
+
+    await _poll(ended, seconds)
+    assert ended(), "Work of the app is still running off the loop when the test ends"
 
 
 async def arrived(user: NiceGUIUser, path: str) -> None:
