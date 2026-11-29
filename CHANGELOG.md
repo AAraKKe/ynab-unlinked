@@ -6,6 +6,11 @@ To help us keep our books in order, these release notes are automatically genera
 
 <!-- towncrier release notes start -->
 
+## ynab-unlinked 1.5.1 (2026-11-29)
+
+### Bugs Squashed, Peace Restored
+* [[#175](https://github.com/AAraKKe/ynab-unlinked/issues/175)] The web app shows the history of any category you click in Spending, with this month as a faded bar when it is the range: steady and variable ones only showed the months of the range.
+
 ## ynab-unlinked 1.5.0 (2026-11-23)
 
 ### Polished Until It Shines
