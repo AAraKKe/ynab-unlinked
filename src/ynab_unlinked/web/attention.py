@@ -8,6 +8,8 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass
 
+from ynab import TransactionClearedStatus
+
 from ynab_unlinked.config import LatestConfig
 from ynab_unlinked.store import Store
 from ynab_unlinked.web import accounts as tracking
@@ -32,7 +34,11 @@ def waiting(store: Store, config: LatestConfig, today: dt.date) -> Waiting:
     budget_id = config.budget.id
     accounts = {account.id: account for account in store.accounts(budget_id)}
     open_ids = {account.id for account in accounts.values() if not account.closed}
-    unreconciled = [t for t in store.unreconciled(budget_id) if t.account_id in open_ids]
+    unreconciled = [
+        t
+        for t in store.transactions(budget_id, cleared=[TransactionClearedStatus.CLEARED])
+        if t.account_id in open_ids
+    ]
 
     stale: list[str] = []
     logged = tracking.logged_adjustments(store, budget_id)

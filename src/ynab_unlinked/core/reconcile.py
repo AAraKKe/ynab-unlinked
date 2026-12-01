@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import datetime as dt
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ynab import Account, TransactionClearedStatus, TransactionDetail
 
 from ynab_unlinked.core.progress import NO_PROGRESS, Progress
 from ynab_unlinked.ynab_api.client import FULL_SYNC_SINCE, Client
-
-RECONCILE_BUFFER_DAYS = 7
-"""Days before the last reconciliation the default scope starts (`yul reconcile --buffer`,
-the app's "since" pill), to catch transactions that cleared late."""
 
 
 @dataclass(frozen=True)
@@ -26,20 +21,17 @@ class AccountToReconcile:
 def reconciliation_overview(
     client: Client,
     budget_id: str,
-    since: dt.date | None,
     progress: Progress = NO_PROGRESS,
 ) -> list[AccountToReconcile]:
     """
-    Every transaction not reconciled since `since` (all of them when None), grouped by account.
+    Every transaction not reconciled yet, whatever its date, grouped by account.
 
     Accounts come in the order YNAB lists them. Closed accounts and accounts with nothing to
     reconcile are left out.
     """
     progress.start("Getting transactions from YNAB")
     # Without a date YNAB answers about one year only, not all of them
-    transactions = client.transactions(
-        budget_id=budget_id, since_date=FULL_SYNC_SINCE if since is None else since
-    )
+    transactions = client.transactions(budget_id=budget_id, since_date=FULL_SYNC_SINCE)
     accounts = client.accounts(budget_id=budget_id)
     progress.done()
 
@@ -78,20 +70,3 @@ def reconcile(
         cleared=TransactionClearedStatus.RECONCILED,
     )
     progress.done()
-
-
-def next_reconciliation_date(
-    locked: Iterable[dt.date], remaining: Iterable[dt.date] = ()
-) -> dt.date | None:
-    """Where the next reconciliation starts, None when nothing was locked.
-
-    `locked` are the dates just reconciled, `remaining` those of the transactions in scope
-    the user chose to leave unreconciled (not the uncleared ones they could not pick, which
-    would pin the date forever). With anything left it is the earliest of those, so the next default
-    scope still shows them; otherwise the latest date locked. No buffer is applied here: the
-    scope rewinds from this date once (`yul reconcile --buffer`, the app's "since" pill).
-    """
-    latest = max(locked, default=None)
-    if latest is None:
-        return None
-    return min(remaining, default=latest)

@@ -85,6 +85,8 @@ class ConfigV4(BaseModel):
     api_key: str
     budget: Budget
     last_reconciliation_date: dt.date | None = None
+    """Read by yul up to 1.5, where it hid older transactions from a reconcile. No reconcile
+    reads or sets it anymore; it stays so an older config, and an older yul, keep their value."""
     # Keyed by Entity.name()
     loaders: dict[str, LoaderConfig] = Field(default_factory=dict)
     accounts: list[TrackedAccount] = Field(default_factory=list[TrackedAccount])

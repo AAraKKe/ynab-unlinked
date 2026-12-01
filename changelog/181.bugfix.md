@@ -1,0 +1,1 @@
+Reconcile always lists every transaction not reconciled, whatever its date: rows older than the last reconciliation were hidden while the sidebar still counted them, and the sidebar and Home now count only the cleared ones that can be reconciled.
