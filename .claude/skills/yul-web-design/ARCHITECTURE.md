@@ -11,7 +11,7 @@ Decisions taken (2026-11-03):
 - Browser tab first. Native window is out of scope.
 - Command name: `yul app`.
 - Config V4 keeps `last_reconciliation_date` so configs move between versions unchanged, but
-  nothing reads or moves it: a reconcile always lists every transaction not reconciled.
+  no reconcile reads or sets it (`switch_budget` clears it): a reconcile always lists every transaction not reconciled.
 - The token lives in the system keychain when there is one (`ynab_unlinked.keychain`);
   the file then holds `@keychain`.
 
@@ -1076,8 +1076,8 @@ web/
                        body, actions) and run_dialog(dialog) (open, await, delete),
                        budget_tiles(budgets, selected, on_pick) -> (grid, tiles by id)
     dropzone.py        dropzone(on_files, *, compact=False, accept=None): Home and Import step 1
-    controls.py        pill_group(options, value, on_change, marker=None) (yul-pills: Reconcile's
-                       scope, Net worth's ranges), switch(label, value, on_change) (yul-rec-switch:
+    controls.py        pill_group(options, value, on_change, marker=None) (yul-pills: the
+                       finance pages' ranges), switch(label, value, on_change) (yul-rec-switch:
                        Reconcile's "include uncleared")
     history_chart.py   ChartSeries, history_options(series, palette, currency_format,
                        notes=None) / history_chart(..., notes=None) / set_options(),

@@ -421,7 +421,7 @@ class ReconcileView:
             self.refresh()
             return
 
-        # YNAB changed: show it, log it and sync before anything that can still fail
+        # YNAB changed: show it and sync even when the log cannot be written
         try:
             for group, rows in batches:
                 for row in rows:

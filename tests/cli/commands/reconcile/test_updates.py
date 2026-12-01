@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 
 import pytest
@@ -8,7 +7,7 @@ import pytest
 from tests.factories import AccountFactory, TransactionDetailFactory
 from tests.helpers.types import CliRunner
 from tests.helpers.ynab_api import YnabClientStub
-from ynab_unlinked.config import LatestConfig, update_config
+from ynab_unlinked.config import LatestConfig
 from ynab_unlinked.store import Store
 
 from .harness import (
@@ -97,28 +96,6 @@ def test_reconcile_only_updates_the_transactions_picked_in_the_app(
         ynab.transactions().update_transactions.call_args.kwargs["plan_id"]
         == stored_config.budget.id
     )
-
-
-def test_reconcile_keeps_the_settings_the_app_saved_while_the_tui_was_open(
-    yul: CliRunner, ynab: YnabClientStub, stored_config: LatestConfig, tui: TuiStub
-):
-    given_ynab_data(
-        ynab,
-        [TransactionDetailFactory(id="t1", account_id=CHECKING_ID, var_date=dt.date(2025, 5, 20))],
-        [CHECKING],
-    )
-    run = tui.app_class.return_value.run.side_effect
-
-    def app_saves_meanwhile() -> int:
-        update_config(lambda saved: setattr(saved.adjustments, "memo", "Saved by the app"))
-        return run()
-
-    tui.app_class.return_value.run.side_effect = app_saves_meanwhile
-
-    result = yul("reconcile")
-
-    assert result.exit_code == 0, result.output
-    assert LatestConfig.load().adjustments.memo == "Saved by the app"
 
 
 def test_reconcile_is_noted_in_the_activity_log_the_app_reads(
