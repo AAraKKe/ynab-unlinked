@@ -8,7 +8,6 @@ from tests.core.conftest import BUDGET_ID
 from tests.factories import AccountFactory, TransactionDetailFactory
 from tests.helpers.ynab_api import YnabClientStub
 from ynab_unlinked.core.reconcile import (
-    next_reconciliation_date,
     reconcile,
     reconciliation_overview,
 )
@@ -87,30 +86,23 @@ def test_reconciliation_overview_groups_what_is_left_per_account(
 ):
     ynab_holds(ynab_api, transactions, accounts)
 
-    overview = reconciliation_overview(client, BUDGET_ID, since=None)
+    overview = reconciliation_overview(client, BUDGET_ID)
 
     assert [
         (group.account.name, [t.id for t in group.transactions]) for group in overview
     ] == expected
 
 
-@pytest.mark.parametrize(
-    ("since", "since_date"),
-    [
-        # Without a since_date YNAB only answers about one year
-        pytest.param(None, FULL_SYNC_SINCE, id="everything-asks-for-it-explicitly"),
-        pytest.param(dt.date(2025, 5, 1), dt.date(2025, 5, 1), id="a-date"),
-    ],
-)
-def test_reconciliation_overview_asks_ynab_for_the_transactions_since_the_date(
-    client: Client, ynab_api: YnabClientStub, since: dt.date | None, since_date: dt.date
+def test_reconciliation_overview_asks_ynab_for_every_transaction(
+    client: Client, ynab_api: YnabClientStub
 ):
     ynab_holds(ynab_api, [], [CHECKING])
 
-    reconciliation_overview(client, BUDGET_ID, since=since)
+    reconciliation_overview(client, BUDGET_ID)
 
+    # Without a since_date YNAB only answers about one year
     call = ynab_api.api("transactions").get_transactions.call_args
-    assert call.kwargs == {"plan_id": BUDGET_ID, "since_date": since_date}
+    assert call.kwargs == {"plan_id": BUDGET_ID, "since_date": FULL_SYNC_SINCE}
 
 
 def test_reconcile_patches_every_transaction_as_reconciled(
@@ -139,21 +131,3 @@ def test_reconcile_with_nothing_selected_never_reaches_ynab(
     reconcile(client, BUDGET_ID, [])
 
     ynab_api.api("transactions").update_transactions.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("locked", "remaining", "expected"),
-    [
-        pytest.param([5, 20], [], 20, id="everything-locked-the-latest-locked"),
-        pytest.param([20], [9, 12], 9, id="rows-left-the-earliest-left"),
-        pytest.param([5], [12], 12, id="left-rows-newer-than-locked-ones"),
-        pytest.param([], [12], None, id="nothing-locked"),
-    ],
-)
-def test_next_reconciliation_date(locked: list[int], remaining: list[int], expected: int | None):
-    def may(days: list[int]) -> list[dt.date]:
-        return [dt.date(2025, 5, day) for day in days]
-
-    result = next_reconciliation_date(may(locked), may(remaining))
-
-    assert result == (None if expected is None else dt.date(2025, 5, expected))

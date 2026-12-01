@@ -10,8 +10,8 @@ Decisions taken (2026-11-03):
   `--help` and, if invoked, prints how to install the extra and exits 1.
 - Browser tab first. Native window is out of scope.
 - Command name: `yul app`.
-- Config V4 keeps `last_reconciliation_date` (the CLI `yul reconcile` still uses it). The web
-  reconcile view reads from the local store instead. Removing the field is a later change.
+- Config V4 keeps `last_reconciliation_date` so configs move between versions unchanged, but
+  nothing reads or moves it: a reconcile always lists every transaction not reconciled.
 - The token lives in the system keychain when there is one (`ynab_unlinked.keychain`);
   the file then holds `@keychain`.
 
@@ -233,10 +233,9 @@ class AccountToReconcile:
     transactions: tuple[TransactionDetail, ...]   # not reconciled, newest first
 
 def reconciliation_overview(
-    client: Client, budget_id: str, since: dt.date | None,
-    progress: Progress = NullProgress(),
+    client: Client, budget_id: str, progress: Progress = NullProgress(),
 ) -> list[AccountToReconcile]
-    # every non reconciled, non deleted transaction since `since` (None = all), grouped by
+    # every non reconciled, non deleted transaction, whatever its date, grouped by
     # account in the order YNAB lists accounts, accounts without transactions omitted,
     # closed accounts omitted
 
@@ -247,21 +246,15 @@ def reconcile(
     # Client.update_transactions(budget_id, ids, RECONCILED) sends only {id, cleared}: an
     # account id read earlier could be stale and move the transaction back. YNAB is not
     # called when there are no ids
-
-def next_reconciliation_date(locked: Iterable[dt.date],
-                             remaining: Iterable[dt.date] = ()) -> dt.date | None
-    # None when nothing was locked; the earliest date left unreconciled in scope when
-    # anything was, else the latest locked date. No buffer: the scope rewinds once from it
-    # (`yul reconcile --buffer` and the app's "since" pill, both RECONCILE_BUFFER_DAYS)
-
-RECONCILE_BUFFER_DAYS = 7
 ```
 
 `cli/commands/reconcile.py` and the Textual app keep working on top of these. The two
 frontends read from different places on purpose: `yul reconcile` asks YNAB live
 (`reconciliation_overview`), the app reads the budget copy (`Store.unreconciled`, synced
 first every time the view opens, so a match or a delete made in YNAB a moment ago is not
-listed; a failed sync shows the last copy with a toast). Both use the same scope rule and
+listed; a failed sync shows the last copy with a toast). Neither has a date
+scope, so nothing left unreconciled is ever out of sight. `yul reconcile --all` and `--buffer`
+are deprecated: hidden, accepted, and they only warn. Both frontends call
 `reconcile()`, so they differ only by what YNAB changed since the last sync.
 
 The app's account card (`web/views/reconcile/card.py`, kept current by `view.py`):
@@ -269,17 +262,15 @@ The app's account card (`web/views/reconcile/card.py`, kept current by `view.py`
 ```
 header   account name · cleared balance + uncleared balance = working balance
          captions: "cleared balance · N to reconcile" (green dot), "uncleared · N" (amber
-         dot), "working balance"; N = rows of that status in the scope chip not reconciled
-         yet. They follow the chips, never the "include uncleared" switch or the selection
+         dot), "working balance"; N = rows of that status not reconciled yet. They never
+         follow the "include uncleared" switch or the selection
          right: "Your bank says" input and its match line
 rows     (open only) sections, each a header with a dot, a name and a note:
-           Cleared     "the bank shows these · N to reconcile"   (or "· none since 29 Oct",
-                                                                  "· none" under all time)
+           Cleared     "the bank shows these · N to reconcile"   (or "· none")
            Uncleared   "the bank has not taken these yet · skipped" ("· reconcile them too"
-                       with the switch on, "· none ..." when empty)
-           Reconciled  "already reconciled": the rows reconciled during this visit, under
-                       either scope (the budget copy never lists rows YNAB has as
-                       reconciled); no header while there are none
+                       with the switch on, "· none" when empty)
+           Reconciled  "already reconciled": the rows reconciled during this visit (the
+                       budget copy never lists rows YNAB has as reconciled); no header while there are none
          a row is checkbox · date · payee · amount; no status column
 bar      collapsed: one full width button "Show N transactions" (N = every row the card
          lists) and no Reconcile button, so nothing is reconciled unseen.
@@ -295,7 +286,7 @@ Markers: `account-{id}`, `cleared-{id}`, `cleared-count-{id}`, `uncleared-{id}`,
 `section-{cleared|uncleared|reconciled}-{id}` with its `note-...-{id}`, `row-{transaction id}`
 and its `amount-{transaction id}`,
 `bar-{id}` (class `open` when open), `toggle-{id}`, `lock-{id}`, and on the page `rec-title`,
-`scope`, `include-uncleared`, `scope-empty`, `all-reconciled`, `rec-footer`, `rec-summary`,
+`include-uncleared`, `all-reconciled`, `rec-footer`, `rec-summary`,
 `select-all`, `deselect-all`, `lock-all`, `rec-done`, `lock-more`, `see-networth`.
 
 ### 2.4 Loaders and detection (`entities/`, `core/detect.py`)
@@ -1023,7 +1014,7 @@ web/
                        data_version (goes up when a sync changed the copy), sync_if_stale()
                        (a copy older than AUTO_SYNC_AFTER, 10 min, syncs on its own)
   attention.py         pure: waiting(store, config, today) -> Waiting(unreconciled,
-                       unreconciled_accounts, stale): Home's "Needs you" and the sidebar's badges
+                       unreconciled_accounts, stale), cleared rows only: Home's "Needs you" and the sidebar's badges
   palette.py           pure: Command, search(commands, query, limit=LIMIT) (every word, no case
                        or accents, best first), budget_commands(store, config) (a command per
                        category and per counted account)
@@ -1183,14 +1174,13 @@ web/
       detail.py        category_detail(trend, flow, *, palette, currency_format, formatter,
                        on_back)
     reconcile/         /reconcile   per account cleared vs bank balance, reconcile (2.3)
-      data.py          scope_start, gap_candidates, ReconcileData (read,
-                       open_transactions, has_anything), LOCK_TIMED_OUT, UNCLEARED_SKIPPED,
+      data.py          gap_candidates, ReconcileData (read, open_transactions), LOCK_TIMED_OUT, UNCLEARED_SKIPPED,
                        parse_bank_balance, cleared_note, uncleared_note, show_label,
-                       reconcile_label, lock_confirmation, lock_log, lock_checkpoint,
+                       reconcile_label, lock_confirmation, lock_log,
                        pending_title
       groups.py        Row, AccountGroup: the selection and the elements that show it
       card.py          equation, section, bar, paint_bar: the account card's fixed pieces
-      view.py          ReconcileView (with the reconcile: confirm, reconcile, log, checkpoint) and the view
+      view.py          ReconcileView (with the reconcile: confirm, reconcile, log) and the view
       footer.py        selection / done / locking footers
     networth/          /networth    tabs Overview (history chart, buckets, accounts, balance
                                     updates, drawer), Months (chart and period panel) and Movers,

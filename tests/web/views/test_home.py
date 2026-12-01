@@ -31,6 +31,7 @@ pytestmark = pytest.mark.version("V4")
 
 CLEARED = TransactionClearedStatus.CLEARED
 RECONCILED = TransactionClearedStatus.RECONCILED
+UNCLEARED = TransactionClearedStatus.UNCLEARED
 LOADERS = ("sabadell", "cobee", "test")  # the loaders in the V4 config asset
 
 
@@ -206,6 +207,15 @@ def unreconciled(store: Store, budget_id: str) -> None:
     )
 
 
+def uncleared(store: Store, budget_id: str) -> None:
+    """Listed by Reconcile, but nothing to do until the bank takes it."""
+    upsert(
+        store,
+        budget_id,
+        transactions=[transaction("u1", "checking", days_ago(2), -5_000, cleared=UNCLEARED)],
+    )
+
+
 def unreconciled_in_closed_account(store: Store, budget_id: str) -> None:
     upsert(
         store,
@@ -299,10 +309,11 @@ async def test_the_reconcile_card_counts_transactions_and_opens_reconcile(
     "make",
     [
         lambda store, budget_id: None,
+        uncleared,
         unreconciled_in_closed_account,
         lambda store, budget_id: store.log(budget_id, "config", "Settings imported", {}),
     ],
-    ids=["quiet", "unreconciled-in-closed-account", "settings-changed"],
+    ids=["quiet", "uncleared", "unreconciled-in-closed-account", "settings-changed"],
 )
 async def test_with_nothing_waiting_needs_you_says_so_in_one_quiet_line(
     store: Store, budget: LatestConfig, user: User, make: Callable[[Store, str], None]

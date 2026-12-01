@@ -28,25 +28,21 @@ from ynab_unlinked.web.components import (
     loading,
     set_class,
 )
-from ynab_unlinked.web.components.controls import pill_group, switch
+from ynab_unlinked.web.components.controls import switch
 from ynab_unlinked.web.state import state
 from ynab_unlinked.web.views.reconcile import card, footer
 from ynab_unlinked.web.views.reconcile.data import (
-    ALL_TIME,
     LOCK_TIMED_OUT,
     RECONCILED_NOTE,
-    SINCE,
     UNCLEARED_SKIPPED,
     ReconcileData,
     cleared_note,
     gap_candidates,
-    lock_checkpoint,
     lock_confirmation,
     lock_log,
     parse_bank_balance,
     pending_title,
     reconcile_label,
-    scope_start,
     uncleared_note,
 )
 from ynab_unlinked.web.views.reconcile.groups import AccountGroup, Row
@@ -59,13 +55,10 @@ class ReconcileView:
         self.budget_id = config.budget.id
         self.currency = config.budget.currency_format
         self.formatter = formatter
-        self.since = scope_start(config.last_reconciliation_date)
-        self.scope = SINCE if self.since is not None else ALL_TIME
         self.include_uncleared = False
         self.busy = False
         self.data = ReconcileData()
         self.groups: list[AccountGroup] = []
-        self.locked_ids: set[str] = set()
         self.last_locked = 0
         self.today = dt.date.today()
         self.root: ui.element | None = None
@@ -95,17 +88,6 @@ class ReconcileView:
             shell.notify(f"Showing the last sync. {ynab_error_message(error)}", "warn")
         return current.last_sync is not None
 
-    def since_label(self) -> str | None:
-        """The start of the "since" scope as its chip shows it, None under "all time"."""
-        if self.scope != SINCE or self.since is None:
-            return None
-        return short_date(self.since, self.today)
-
-    def open_transactions(self) -> list[tuple[StoredAccount, list[StoredTransaction]]]:
-        """Unreconciled transactions of open accounts in the current scope, newest first."""
-        since = self.since if self.scope == SINCE else None
-        return self.data.open_transactions(since, self.locked_ids)
-
     # ---- page ----------------------------------------------------------------------------
 
     async def render(self) -> None:
@@ -130,17 +112,17 @@ class ReconcileView:
         self.build()
 
     def build(self) -> None:
-        """Header, account cards and footer for the current scope, or the empty state."""
+        """Header, account cards and footer, or the empty state."""
         assert self.root is not None
         self.root.clear()
         with self.root:
-            if not self.data.has_anything(self.locked_ids):
+            if not (found := self.data.open_transactions()):
                 self.all_reconciled()
                 return
             self.header()
             self.list = ui.element("div")
             self.footer = ui.element("div").classes("yul-foot").mark("rec-footer")
-        self.render_list()
+        self.render_list(found)
 
     def all_reconciled(self) -> None:
         empty_state(
@@ -158,23 +140,14 @@ class ReconcileView:
                     "Type the balance your bank shows to check it matches before reconciling. "
                     "Nothing here changes a balance."
                 ).classes("yul-lede")
-            options = {ALL_TIME: "all time"}
-            if self.since is not None:
-                options = {SINCE: f"since {short_date(self.since, self.today)}", **options}
-            pill_group(options, self.scope, self.change_scope, marker="scope")
             switch("include uncleared", self.include_uncleared, self.set_include_uncleared).mark(
                 "include-uncleared"
             )
 
-    async def change_scope(self, scope: str) -> None:
-        if scope == self.scope:
-            return
-        self.scope = scope
-        await self.load()
-        self.render_list()
-
-    def render_list(self) -> None:
-        assert self.list is not None and self.footer is not None
+    def render_list(
+        self, found: Sequence[tuple[StoredAccount, Sequence[StoredTransaction]]]
+    ) -> None:
+        assert self.list is not None
         self.groups = [
             AccountGroup(
                 account=account,
@@ -187,32 +160,15 @@ class ReconcileView:
                     for t in transactions
                 ],
             )
-            for account, transactions in self.open_transactions()
+            for account, transactions in found
         ]
-        self.list.clear()
         with self.list:
-            if not self.groups:
-                since = self.since or self.today
-                empty_state(
-                    f"Nothing to reconcile since {short_date(since, self.today)}",
-                    icon_name="reconcile",
-                    action_label="Show all time",
-                    on_action=lambda: self.list_all_time(),
-                ).mark("scope-empty")
-            else:
-                with ui.element("div").classes("yul-stagger"):
-                    for group in self.groups:
-                        self.account_card(group)
-                for current, following in zip(self.groups, self.groups[1:], strict=False):
-                    self.chain_focus(current, following)
-        self.footer.set_visibility(bool(self.groups))
-        self.last_locked = 0
+            with ui.element("div").classes("yul-stagger"):
+                for group in self.groups:
+                    self.account_card(group)
+            for current, following in zip(self.groups, self.groups[1:], strict=False):
+                self.chain_focus(current, following)
         self.refresh()
-
-    async def list_all_time(self) -> None:
-        self.scope = ALL_TIME
-        await self.load()
-        self.build()
 
     # ---- account card --------------------------------------------------------------------
 
@@ -384,9 +340,8 @@ class ReconcileView:
         pending_rows = sum(len(group.pending()) for group in self.groups)
         pending_accounts = sum(1 for group in self.groups if group.pending())
         if self.title is not None:
-            self.title.set_text(pending_title(pending_accounts, pending_rows, bool(self.groups)))
+            self.title.set_text(pending_title(pending_accounts, pending_rows))
 
-        since = self.since_label()
         for group in self.groups:
             to_lock = len(group.to_lock())
             left = bool(group.pending())
@@ -397,9 +352,9 @@ class ReconcileView:
             assert group.lock_label is not None and group.done is not None
             group.cleared_count.set_text(str(cleared))
             group.uncleared_count.set_text(str(uncleared))
-            group.cleared_note.set_text(cleared_note(cleared, since))
+            group.cleared_note.set_text(cleared_note(cleared))
             group.uncleared_note.set_text(
-                uncleared_note(uncleared, since, included=self.include_uncleared)
+                uncleared_note(uncleared, included=self.include_uncleared)
             )
             group.lock_label.set_text(reconcile_label(to_lock))
             group.lock_button.set_enabled(to_lock > 0 and not self.busy)
@@ -466,18 +421,12 @@ class ReconcileView:
             self.refresh()
             return
 
-        next_date = lock_checkpoint(
-            [row.transaction for _, rows in batches for row in rows],
-            [row.transaction for group in self.groups for row in group.pending()],
-            include_uncleared=self.include_uncleared,
-        )
         # YNAB changed: show it, log it and sync before anything that can still fail
         try:
             for group, rows in batches:
                 for row in rows:
                     row.locked = True
                     row.selected = False
-                    self.locked_ids.add(row.transaction.id)
                 # The rows move from their section to Reconciled
                 self.draw_rows(group)
             self.last_locked = count
@@ -486,12 +435,6 @@ class ReconcileView:
             await run.io_bound(
                 state().store.log, config.budget.id, "reconcile", message, log_details
             )
-            if next_date is not None:
-
-                def set_last_reconciliation(saved: LatestConfig) -> None:
-                    saved.last_reconciliation_date = next_date
-
-                await shell.save_config(set_last_reconciliation)
         finally:
             self.busy = False
             self.refresh()

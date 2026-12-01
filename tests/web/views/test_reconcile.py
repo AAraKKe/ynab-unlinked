@@ -2,10 +2,10 @@ import datetime as dt
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 from nicegui import ui
-from nicegui.testing.user import User
 from pytest_mock import MockerFixture
 from urllib3.exceptions import MaxRetryError, ReadTimeoutError
 from ynab import (
@@ -20,9 +20,10 @@ from ynab import (
 )
 
 from tests.factories import AccountFactory, TransactionDetailFactory
+from tests.helpers.web import User, eventually
 from tests.helpers.ynab_api import YnabClientStub
 from ynab_unlinked.config import LatestConfig
-from ynab_unlinked.store import Store, StoredAccount, StoredTransaction
+from ynab_unlinked.store import Store, StoredAccount, StoredTransaction, StoreError
 from ynab_unlinked.web.state import AppState, state
 from ynab_unlinked.web.views.reconcile.data import (
     LOCK_TIMED_OUT,
@@ -33,7 +34,6 @@ from ynab_unlinked.web.views.reconcile.data import (
     show_label,
     uncleared_note,
 )
-from ynab_unlinked.web.wording import SAVE_FAILED
 
 pytestmark = pytest.mark.version("V4")
 
@@ -321,9 +321,6 @@ async def test_lock_all_reconciles_exactly_the_selected_rows(
 
     await user.should_see("2 transactions reconciled", retries=20)
     assert updated(ynab_api) == {"oro-mercadona": RECONCILED, "oro-glovo": RECONCILED}
-    # Payroll (31 Oct, cleared) was skipped: the next "since" scope must still show it. The
-    # uncleared Zara (26 Oct) and gym could not be picked, so they do not hold it back
-    assert LatestConfig.load().last_reconciliation_date == oct_(31)
     activity = Store(store_file).activity(state().require()[0].budget.id, kind="reconcile")
     assert [(a.kind, a.message, a.details) for a in activity] == [
         (
@@ -346,44 +343,6 @@ async def test_lock_all_reconciles_exactly_the_selected_rows(
     assert text(user, f"lock-{ORO}") == "Nothing to reconcile"
     user.find(marker=f"toggle-{ORO}").click()
     await user.should_see("Show 3 transactions")
-
-
-async def test_an_uncleared_row_skipped_with_include_uncleared_on_holds_the_checkpoint(
-    user: User, seed: Seed, ynab_api: YnabClientStub
-):
-    seed()
-    await open_reconcile(user)
-    user.find(marker="include-uncleared").click()
-    await user.should_see("Reconcile 5 transactions in 2 accounts")
-    user.find(marker=f"toggle-{ORO}").click()
-    await user.should_see(marker="row-oro-zara")
-    user.find(marker="row-oro-zara").click()
-    await user.should_see("Reconcile 4 transactions in 2 accounts")
-
-    user.find(marker="lock-all").click()
-    await user.should_see(marker="confirm-action", retries=20)
-    user.find(marker="confirm-action").click()
-
-    await user.should_see("4 transactions reconciled", retries=20)
-    assert "oro-zara" not in updated(ynab_api)
-    assert LatestConfig.load().last_reconciliation_date == oct_(26)
-
-
-async def test_locking_everything_moves_the_checkpoint_to_the_latest_locked_date(
-    user: User, seed: Seed, ynab_api: YnabClientStub
-):
-    seed()
-    await open_reconcile(user)
-    user.find(marker="include-uncleared").click()
-    await user.should_see("Reconcile 5 transactions in 2 accounts")
-
-    user.find(marker="lock-all").click()
-    await user.should_see(marker="confirm-action", retries=20)
-    user.find(marker="confirm-action").click()
-
-    await user.should_see("5 transactions reconciled", retries=20)
-    # No grace days taken off: the "since" pill already starts a week before it
-    assert LatestConfig.load().last_reconciliation_date == oct_(31)
 
 
 async def test_the_account_lock_touches_only_that_account(
@@ -417,7 +376,6 @@ async def test_cancelling_the_confirmation_changes_nothing(
 
     await user.should_see("Reconcile 3 transactions in 2 accounts")
     ynab_api.api("transactions").update_transactions.assert_not_called()
-    assert LatestConfig.load().last_reconciliation_date is None
 
 
 async def test_a_failed_lock_keeps_everything_as_it_was(
@@ -435,7 +393,6 @@ async def test_a_failed_lock_keeps_everything_as_it_was(
 
     await user.should_see("Nothing was reconciled. YNAB answered 500", retries=20)
     await user.should_see("Reconcile 3 transactions in 2 accounts")
-    assert LatestConfig.load().last_reconciliation_date is None
     assert Store(store_file).activity(state().require()[0].budget.id, kind="reconcile") == []
 
 
@@ -460,68 +417,65 @@ async def test_a_lock_that_timed_out_says_ynab_may_have_applied_it_and_syncs_to_
     invalidate.assert_called()
 
 
-async def test_a_failed_settings_save_after_the_lock_still_logs_syncs_and_frees_the_view(
-    user: User, seed: Seed, ynab_api: YnabClientStub, store_file: Path, mocker: MockerFixture
+async def test_a_failed_log_after_the_lock_still_syncs_and_frees_the_view(
+    user: User, seed: Seed, ynab_api: YnabClientStub, mocker: MockerFixture
 ):
     seed()
     await open_reconcile(user)
     invalidate = mocker.spy(AppState, "invalidate")
-    mocker.patch.object(LatestConfig, "save", side_effect=OSError("No space left on device"))
+    real_log = Store.log
+
+    def log(self: Store, budget_id: str, kind: str, *args: Any, **kwargs: Any) -> None:
+        if kind == "reconcile":
+            raise StoreError("No space left on device")
+        real_log(self, budget_id, kind, *args, **kwargs)
+
+    mocker.patch.object(Store, "log", log)
 
     user.find(marker="lock-all").click()
     await user.should_see(marker="confirm-action", retries=20)
     user.find(marker="confirm-action").click()
 
-    # YNAB already changed: the view says so, logs it and syncs, and can be used again
-    await user.should_see(SAVE_FAILED, retries=20)
-    await user.should_see("3 transactions reconciled", retries=20)
+    # YNAB already changed: the view says so and syncs, and can be used again
+    await user.should_see("3 transactions reconciled", marker="rec-done")
     invalidate.assert_called()
-    activity = Store(store_file).activity(state().require()[0].budget.id, kind="reconcile")
-    assert [a.message for a in activity] == ["Reconciled 3 transactions in 2 accounts"]
+    await eventually(lambda: [str(error) for error in user.raised] == ["No space left on device"])
+    user.raised.clear()
     await user.should_see(marker="see-networth")
     await user.should_not_see("Reconciling 3 transactions in YNAB…")
 
 
-async def test_the_since_scope_starts_a_week_before_the_last_reconciliation(
+async def test_rows_older_than_the_last_reconciliation_an_older_yul_saved_are_listed(
     config_v4: LatestConfig, user: User, seed: Seed
 ):
-    config_v4.last_reconciliation_date = oct_(31)
+    config_v4.last_reconciliation_date = dt.date(2026, 12, 31)
     config_v4.save()
     state().reload()
     seed()
     await open_reconcile(user)
 
-    await user.should_see("since 24 Oct")
-    await user.should_see("2 accounts · 4 transactions not reconciled")
-    # Glovo (22 Oct) is out of scope: the counts follow the chips
-    assert text(user, f"cleared-count-{ORO}") == "1"
-    assert text(user, f"toggle-{ORO}") == "Show 2 transactions"
-
-    user.find(marker="scope-all").click()
-    await user.should_see("2 accounts · 5 transactions not reconciled")
-    assert text(user, f"cleared-count-{ORO}") == "2"
-    assert text(user, f"toggle-{ORO}") == "Show 3 transactions"
+    await user.should_see("2 accounts · 5 transactions not reconciled", marker="rec-title")
 
 
-async def test_an_empty_section_still_says_what_it_means(
-    config_v4: LatestConfig, user: User, seed: Seed
-):
-    config_v4.last_reconciliation_date = oct_(31)
-    config_v4.save()
-    state().reload()
+async def test_the_sidebar_counts_the_rows_reconcile_all_would_reconcile(user: User, seed: Seed):
+    seed()
+    await open_reconcile(user)
+
+    # The uncleared rows are listed too, but the bank has not taken them yet
+    await user.should_see("Reconcile 3 transactions in 2 accounts", marker="rec-summary")
+    await user.should_see(marker="nav-badge-reconcile")
+    await eventually(lambda: text(user, "nav-badge-reconcile") == "3")
+
+
+async def test_an_empty_section_still_says_what_it_means(user: User, seed: Seed):
     seed(transactions=[t for t in TRANSACTIONS if t.id != "chk-payroll"])
     await open_reconcile(user)
     user.find(marker=f"toggle-{CHECKING}").click()
 
     await user.should_see(marker=f"section-cleared-{CHECKING}")
-    assert text(user, f"note-cleared-{CHECKING}") == "the bank shows these · none since 24 Oct"
+    assert text(user, f"note-cleared-{CHECKING}") == "the bank shows these · none"
     assert text(user, f"cleared-count-{CHECKING}") == "0"
     assert text(user, f"lock-{CHECKING}") == "Nothing to reconcile"
-
-    user.find(marker="scope-all").click()
-    await user.should_see("2 accounts · 4 transactions not reconciled")
-    user.find(marker=f"toggle-{CHECKING}").click()
-    assert text(user, f"note-cleared-{CHECKING}") == "the bank shows these · none"
 
 
 async def test_nothing_to_reconcile_shows_the_empty_state(user: User, seed: Seed):
@@ -609,20 +563,20 @@ def test_gap_candidates(difference: int, expected: set[str]):
 
 
 @pytest.mark.parametrize(
-    ("count", "since", "included", "cleared", "uncleared"),
+    ("count", "included", "cleared", "uncleared"),
     [
-        (2, "29 Oct", False, "2 to reconcile", "skipped"),
-        (1, None, True, "1 to reconcile", "reconcile them too"),
-        (0, "29 Oct", False, "none since 29 Oct", "none since 29 Oct"),
-        (0, None, True, "none", "none"),
+        (2, False, "2 to reconcile", "skipped"),
+        (1, True, "1 to reconcile", "reconcile them too"),
+        (0, False, "none", "none"),
+        (0, True, "none", "none"),
     ],
-    ids=["since", "all-time-included", "none-since", "none-all-time"],
+    ids=["skipped", "included", "none", "none-included"],
 )
 def test_section_notes_say_what_the_status_means_and_what_is_left(
-    count: int, since: str | None, included: bool, cleared: str, uncleared: str
+    count: int, included: bool, cleared: str, uncleared: str
 ):
-    assert cleared_note(count, since) == f"the bank shows these · {cleared}"
-    assert uncleared_note(count, since, included=included) == (
+    assert cleared_note(count) == f"the bank shows these · {cleared}"
+    assert uncleared_note(count, included=included) == (
         f"the bank has not taken these yet · {uncleared}"
     )
 

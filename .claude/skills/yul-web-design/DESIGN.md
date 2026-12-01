@@ -108,7 +108,7 @@ from the local store; Home never calls YNAB. Before the first sync a quiet banne
   then the day). No card per bank and no overdue styling.
 - **Needs you**: section title "Needs you", then a grid of equal cards, each with one
   action: 3 per row when the column is wide, 2, then 1 (never a wrap with odd widths).
-  - "8 transactions · to reconcile in 5 accounts" (open accounts) -> Reconcile
+  - "8 transactions · to reconcile in 5 accounts" (cleared, open accounts) -> Reconcile
   - "3 balances · set by hand, older than 30 days: Broker, …" (last balance adjustment, or
     last transaction when there was never one) -> Net worth
 
@@ -211,14 +211,13 @@ the two buttons of the success card sit one over the other, as wide as the card.
 YNAB's own reconcile compares the cleared balance with the bank. The screen does the same
 without the ceremony.
 
-- Header: "4 accounts · 17 transactions not reconciled", a date scope
-  ("since 22 Oct", "all time"), and the switch "include uncleared".
+- Header: "4 accounts · 17 transactions not reconciled" and the switch "include
+  uncleared". Every transaction not reconciled is listed, whatever its date.
 - One card per account:
   - Header: the name, then YNAB's own equation: cleared balance (large) + uncleared
     balance = working balance (both smaller, muted). Under each figure a caption: a green
     dot and "cleared balance · 2 to reconcile", an amber dot and "uncleared · 1", and
-    "working balance". The counts follow the scope chips, never the "include uncleared"
-    switch. Below 900px the figures stack, each with its + or = in front.
+    "working balance". The counts never follow the "include uncleared" switch. Below 900px the figures stack, each with its + or = in front.
   - An optional **Your bank says** input, empty with the hint "Type it to check" (it never
     changes a balance). When filled: equal -> green "Matches" and the Reconcile
     button becomes primary; different -> the difference is shown in amber with "Find the
@@ -228,7 +227,7 @@ without the ceremony.
     means: **Cleared** "the bank shows these · 2 to reconcile", **Uncleared** "the bank
     has not taken these yet · skipped" ("reconcile them too" with the switch on), and,
     once rows were reconciled in this visit, **Reconciled** "already reconciled". An
-    empty section keeps its header with "none since 29 Oct". Rows: checkbox (cleared pre
+    empty section keeps its header with "none". Rows: checkbox (cleared pre
     selected, uncleared not and dimmed until the switch is on), date, payee, amount.
   - A full width bar closes the card. Collapsed it is one quiet button "Show 3
     transactions" with a chevron, and no Reconcile button: nobody reconciles rows they

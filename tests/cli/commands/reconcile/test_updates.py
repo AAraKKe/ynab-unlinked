@@ -99,29 +99,6 @@ def test_reconcile_only_updates_the_transactions_picked_in_the_app(
     )
 
 
-def test_reconcile_moves_the_checkpoint_to_the_latest_reconciled_transaction(
-    yul: CliRunner, ynab: YnabClientStub, stored_config: LatestConfig, tui: TuiStub
-):
-    given_ynab_data(
-        ynab,
-        [
-            TransactionDetailFactory(
-                id="old", account_id=CHECKING_ID, var_date=dt.date(2025, 5, 2)
-            ),
-            TransactionDetailFactory(
-                id="latest", account_id=CHECKING_ID, var_date=dt.date(2025, 5, 20)
-            ),
-        ],
-        [CHECKING],
-    )
-
-    result = yul("reconcile")
-
-    assert result.exit_code == 0, result.output
-    # Only `--buffer` rewinds the next scope; the checkpoint itself is not moved back
-    assert LatestConfig.load().last_reconciliation_date == dt.date(2025, 5, 20)
-
-
 def test_reconcile_keeps_the_settings_the_app_saved_while_the_tui_was_open(
     yul: CliRunner, ynab: YnabClientStub, stored_config: LatestConfig, tui: TuiStub
 ):
@@ -141,36 +118,7 @@ def test_reconcile_keeps_the_settings_the_app_saved_while_the_tui_was_open(
     result = yul("reconcile")
 
     assert result.exit_code == 0, result.output
-    on_disk = LatestConfig.load()
-    assert on_disk.last_reconciliation_date == dt.date(2025, 5, 20)
-    assert on_disk.adjustments.memo == "Saved by the app"
-
-
-def test_reconcile_keeps_the_checkpoint_before_what_was_left_unreconciled(
-    yul: CliRunner, ynab: YnabClientStub, stored_config: LatestConfig, tui: TuiStub
-):
-    given_ynab_data(
-        ynab,
-        [
-            TransactionDetailFactory(
-                id="left", account_id=CHECKING_ID, var_date=dt.date(2025, 5, 2)
-            ),
-            TransactionDetailFactory(
-                id="pending", account_id=SAVINGS_ID, var_date=dt.date(2025, 5, 6), cleared=UNCLEARED
-            ),
-            TransactionDetailFactory(
-                id="latest", account_id=CHECKING_ID, var_date=dt.date(2025, 5, 20)
-            ),
-        ],
-        [CHECKING, SAVINGS],
-    )
-    tui.selected_ids = {"transaction-latest"}
-
-    result = yul("reconcile")
-
-    assert result.exit_code == 0, result.output
-    assert [update.id for update in updates_sent(ynab)] == ["latest"]
-    assert LatestConfig.load().last_reconciliation_date == dt.date(2025, 5, 2)
+    assert LatestConfig.load().adjustments.memo == "Saved by the app"
 
 
 def test_reconcile_is_noted_in_the_activity_log_the_app_reads(
@@ -243,7 +191,6 @@ def test_reconcile_leaves_ynab_untouched_when_the_app_is_dismissed(
     assert result.exit_code == 0, result.output
     assert expected_output in result.output
     ynab.transactions().update_transactions.assert_not_called()
-    assert LatestConfig.load().last_reconciliation_date is None
 
 
 def test_reconcile_does_nothing_when_the_confirmed_selection_is_empty(
@@ -259,56 +206,3 @@ def test_reconcile_does_nothing_when_the_confirmed_selection_is_empty(
 
     assert result.exit_code == 0, result.output
     ynab.transactions().update_transactions.assert_not_called()
-    assert LatestConfig.load().last_reconciliation_date is None
-
-
-def _uncleared_left_and_one_locked(ynab: YnabClientStub) -> None:
-    given_ynab_data(
-        ynab,
-        [
-            TransactionDetailFactory(
-                id="waiting",
-                account_id=CHECKING_ID,
-                var_date=dt.date(2025, 5, 2),
-                cleared=UNCLEARED,
-            ),
-            TransactionDetailFactory(
-                id="latest", account_id=CHECKING_ID, var_date=dt.date(2025, 5, 20)
-            ),
-        ],
-        [CHECKING],
-    )
-
-
-def test_an_uncleared_transaction_that_could_not_be_picked_does_not_hold_the_checkpoint(
-    yul: CliRunner, ynab: YnabClientStub, stored_config: LatestConfig, tui: TuiStub
-):
-    _uncleared_left_and_one_locked(ynab)
-    tui.selected_ids = {"transaction-latest"}
-
-    result = yul("reconcile")
-
-    assert result.exit_code == 0, result.output
-    assert [update.id for update in updates_sent(ynab)] == ["latest"]
-    assert LatestConfig.load().last_reconciliation_date == dt.date(2025, 5, 20)
-
-
-def test_an_uncleared_transaction_skipped_with_include_uncleared_on_holds_the_checkpoint(
-    yul: CliRunner, ynab: YnabClientStub, stored_config: LatestConfig, tui: TuiStub
-):
-    _uncleared_left_and_one_locked(ynab)
-
-    def include_uncleared_and_pick_latest() -> int:
-        for account in tui.choices:
-            for child in account.choices:
-                child.disable_forced_selected()
-                if child.id == "transaction-latest":
-                    child.select()
-        return 0
-
-    tui.app_class.return_value.run.side_effect = include_uncleared_and_pick_latest
-
-    result = yul("reconcile")
-
-    assert result.exit_code == 0, result.output
-    assert LatestConfig.load().last_reconciliation_date == dt.date(2025, 5, 2)
