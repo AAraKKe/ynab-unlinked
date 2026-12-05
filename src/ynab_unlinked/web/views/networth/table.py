@@ -19,6 +19,7 @@ from ynab_unlinked.buckets import Bucket
 from ynab_unlinked.config import TrackedAccount
 from ynab_unlinked.core.balances import Adjustment
 from ynab_unlinked.web import shell
+from ynab_unlinked.web.amounts import plain_amount, read_amount
 from ynab_unlinked.web.buckets import NET_WORTH_ORDER, STYLES
 from ynab_unlinked.web.components import (
     button,
@@ -26,6 +27,7 @@ from ynab_unlinked.web.components import (
     glass_card,
     pill,
     section_title,
+    select_on_focus,
     set_class,
     share_bar,
 )
@@ -37,8 +39,6 @@ from ynab_unlinked.web.views.networth.data import (
     by_hand_pill,
     changed_count,
     diff_label,
-    parse_balance,
-    plain_amount,
     read_drafts,
     save_label,
     set_balance,
@@ -47,11 +47,6 @@ from ynab_unlinked.web.views.networth.data import (
     table_order,
 )
 from ynab_unlinked.web.wording import plural, ynab_error_message
-
-
-def select_on_focus(field: ui.input) -> None:
-    """Select the field's text whenever it gets focus, so typing replaces the balance."""
-    field.on("focus", js_handler="(e) => e.target.select()")
 
 
 class AccountsTable:
@@ -384,7 +379,7 @@ class AccountsTable:
         if snapshot is None or self.editing != account_id or self.busy:
             return
         config, client = state().require()
-        wanted = parse_balance(self.draft, config.budget.currency_format)
+        wanted = read_amount(self.draft, config.budget.currency_format)
         if wanted is None:
             self._show_hint("Not an amount")
             return

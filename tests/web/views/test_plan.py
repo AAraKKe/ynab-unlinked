@@ -34,9 +34,11 @@ from ynab_unlinked.config.models.v2 import CurrencyFormat
 from ynab_unlinked.core.plan import Assumptions, Fit, Goal, Position, Return
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import Store
+from ynab_unlinked.web import shell
 from ynab_unlinked.web.components.plan_chart import MEASURED, PLAN, SO_FAR
 from ynab_unlinked.web.state import AppState
 from ynab_unlinked.web.views.plan import data as plan
+from ynab_unlinked.web.views.plan import figures
 from ynab_unlinked.ynab_api import Client
 
 pytestmark = pytest.mark.version("V4")
@@ -429,6 +431,121 @@ async def test_a_slider_goes_back_alone_and_shows_where_it_started(
     await user.should_see(marker="plan-years-reset")
 
 
+def type_figure(user: User, key: str, unit: str, text: str) -> None:
+    """Click a figure next to a slider and type `text` in its field."""
+    user.find(marker=f"plan-{key}-{unit}").click()
+    user.find(marker=f"plan-{key}-input").clear().type(text)
+
+
+async def test_a_figure_is_typed_in_place_of_dragging_its_slider(
+    synced: Store, no_sync, user: User
+):
+    await user.open("/plan")
+    await user.should_see(marker="plan-saving", retries=20)
+
+    user.find(marker="plan-income-money").click()
+
+    # The field starts on the figure clicked, without the currency
+    field = user.find(marker="plan-income-input").elements.pop()
+    assert isinstance(field, ui.input)
+    assert field.value == "3,000.00"
+    await user.should_not_see(marker="plan-income-value")
+
+    user.find(marker="plan-income-input").clear().type("3,500")
+    user.find(marker="plan-income-input").trigger("keydown.enter")
+
+    # A round amount, not the nearest step of the slider
+    await eventually(lambda: texts(user, "plan-income-value") == "3,500.00€ · +17%")
+    await user.should_not_see(marker="plan-income-input")
+    await user.should_see(marker="plan-income-reset")
+    assert texts(user, "plan-saving").startswith("Saved a month 2,200.00€")
+    assert user.find(marker="plan-income").elements.pop().value == pytest.approx(50 / 3)
+
+    # A percentage, in the field of the amount: the % says which one it is
+    type_figure(user, "spending", "money", "-10%")
+    user.find(marker="plan-spending-accept").click()
+
+    await eventually(lambda: texts(user, "plan-spending-value") == "1,170.00€ · −10%")
+
+    # Accepted as it opened, a rounded figure leaves the slider where it is
+    user.find(marker="plan-income-percent").click()
+    user.find(marker="plan-income-input").trigger("keydown.enter")
+
+    await user.should_not_see(marker="plan-income-input")
+    assert user.find(marker="plan-income").elements.pop().value == pytest.approx(50 / 3)
+
+    # Still there on the next visit
+    await user.open("/plan")
+    await user.should_see(marker="plan-saving", retries=20)
+    assert texts(user, "plan-income-value") == "3,500.00€ · +17%"
+
+
+async def test_a_typed_figure_keeps_to_what_its_slider_can_be(synced: Store, no_sync, user: User):
+    await user.open("/plan")
+    await user.should_see(marker="plan-saving", retries=20)
+
+    # No more can end up in assets than is saved: 1,700.00€ a month
+    type_figure(user, "net_assets", "money", "2,000")
+    user.find(marker="plan-net_assets-input").trigger("keydown.enter")
+
+    await user.should_see(marker="plan-net_assets-hint", content="Between -1,500.00€ and 1,700.00€")
+    await user.should_see(marker="plan-net_assets-input")
+
+    user.find(marker="plan-net_assets-input").clear().type("lots")
+    user.find(marker="plan-net_assets-input").trigger("keydown.enter")
+
+    await user.should_see(marker="plan-net_assets-hint", content="Not a number")
+
+    # Escape leaves the slider where it was
+    user.find(marker="plan-net_assets-input").trigger("keydown.escape")
+
+    await user.should_not_see(marker="plan-net_assets-input")
+    await user.should_not_see(marker="plan-net_assets-reset")
+    assert texts(user, "plan-net_assets-value") == "500.00€ · 29%"
+
+    # All of what is saved, typed as its share
+    type_figure(user, "net_assets", "percent", "100%")
+    user.find(marker="plan-net_assets-input").trigger("keydown.enter")
+
+    await eventually(lambda: texts(user, "plan-net_assets-value") == "1,700.00€ · 100%")
+
+
+async def test_one_figure_is_typed_at_a_time(synced: Store, no_sync, user: User):
+    await user.open("/plan")
+    await user.should_see(marker="plan-saving", retries=20)
+
+    type_figure(user, "income", "money", "4,000")
+    user.find(marker="plan-years-years").click()
+
+    # Opening another one closes the first without setting it
+    await user.should_not_see(marker="plan-income-input")
+    await user.should_see(marker="plan-years-input")
+    assert texts(user, "plan-income-value") == "3,000.00€"
+
+    user.find(marker="plan-years-input").clear().type("25")
+    user.find(marker="plan-years-cancel").click()
+
+    await user.should_not_see(marker="plan-years-input")
+    await user.should_see("The next 10 years", marker="plan-title")
+
+
+async def test_a_figure_being_typed_survives_a_sync(synced: Store, no_sync, user: User):
+    await user.open("/plan")
+    await user.should_see(marker="plan-saving", retries=20)
+    type_figure(user, "spending", "money", "1,000")
+    before = user.find(marker="plan-spending-input").elements.pop()
+
+    # A sync landing draws the page again
+    with user.client:
+        shell.refresh_view(automatic=True)
+
+    await eventually(lambda: user.find(marker="plan-spending-input").elements.pop() is not before)
+    assert user.find(marker="plan-spending-input").elements.pop().value == "1,000"
+    user.find(marker="plan-spending-input").trigger("keydown.enter")
+
+    await eventually(lambda: texts(user, "plan-spending-value") == "1,000.00€ · −23%")
+
+
 async def test_what_ends_up_in_assets_is_what_went_in_less_what_came_out(
     config_v4: LatestConfig, ynab_api: YnabClientStub, store_file: Path, no_sync, user: User
 ):
@@ -454,7 +571,7 @@ async def test_what_ends_up_in_assets_is_what_went_in_less_what_came_out(
     # Selling more than is put in: assets give money back to the budget
     slide(user, "net_assets", -10)
 
-    await user.should_see("-300.00€", marker="plan-net_assets-value")
+    await eventually(lambda: texts(user, "plan-net_assets-value") == "-300.00€")
     assert texts(user, "knob-net_assets").endswith(
         "assets give back · measured 500.00€ in, 100.00€ out a month"
     )
@@ -466,7 +583,7 @@ async def test_what_ends_up_in_assets_is_what_went_in_less_what_came_out(
     # No more can end up in assets than is saved: the slider ends there
     slide(user, "net_assets", 70)
 
-    await user.should_see("1,700.00€ · 100%", marker="plan-net_assets-value")
+    await eventually(lambda: texts(user, "plan-net_assets-value") == "1,700.00€ · 100%")
     slider = user.find(marker="plan-net_assets").elements.pop()
     assert slider.props["max"] == slider.value == pytest.approx(1_700 / 3_000 * 100)
     assert texts(user, "plan-stays") == (
@@ -477,7 +594,7 @@ async def test_what_ends_up_in_assets_is_what_went_in_less_what_came_out(
     # Spending more leaves less to save, and what goes to assets follows it down
     slide(user, "spending", 50)
 
-    await user.should_see("1,050.00€ · 100%", marker="plan-net_assets-value")
+    await eventually(lambda: texts(user, "plan-net_assets-value") == "1,050.00€ · 100%")
 
 
 async def test_a_budget_that_repeats_itself_is_checked_against_its_last_year(
@@ -555,16 +672,18 @@ def page(fit: Fit | None = None, goal: Goal | None = None) -> plan.PlanPage:
     return plan.PlanPage(TODAY, Position(10_000_000, 20_000_000, 30_000_000), fit or found(), goal)
 
 
-def test_the_sliders_start_exactly_on_what_was_measured_and_snap_once_moved():
+def test_the_sliders_start_exactly_on_what_was_measured_and_keep_a_typed_figure():
     start = plan.measured(found(to_assets=0.1049, assets_return=0.0614, to_goal=0.4))
 
     assert (start.income, start.spending) == (0, 0)
     assert (start.net_assets, start.to_goal) == pytest.approx((10.49, 40))
     assert (start.assets_return, start.inflation, start.years) == pytest.approx((6.14, 2, 10))
 
-    moved = plan.with_changes(start, {"net_assets": 13.333, "assets_return": 7.26})
+    # A figure typed next to a slider is kept as it reads, not moved to the slider's steps;
+    # past the slider's end, it stops there
+    moved = plan.with_changes(start, {"net_assets": 13.333, "assets_return": 7.26, "years": 41})
 
-    assert (moved.net_assets, moved.assets_return) == (13.3, 7.3)
+    assert (moved.net_assets, moved.assets_return, moved.years) == (13.333, 7.26, 40)
 
 
 def test_assets_that_gave_money_back_start_below_nothing():
@@ -659,6 +778,7 @@ def test_only_sliders_that_were_moved_are_kept_and_junk_is_ignored():
             "income": 12.4,
             "years": 400,
             "inflation": "3",
+            "savings_return": float("nan"),
             "nonsense": 1,
             "spending": True,
             "goal_spent": True,
@@ -667,7 +787,7 @@ def test_only_sliders_that_were_moved_are_kept_and_junk_is_ignored():
     )
 
     # A switch is on or off, a slider a number: anything else is left where it started
-    assert plan.moved(knobs, start) == {"income": 12, "years": 40, "goal_spent": True}
+    assert plan.moved(knobs, start) == {"income": 12.4, "years": 40, "goal_spent": True}
     assert knobs.changed(start)
 
 
@@ -851,3 +971,99 @@ def test_the_end_is_compared_with_what_was_measured_once_the_plan_differs():
     assert plan.end_hint(where, same, True, FORMATTER) == "60,000.00€ today"
     hint = plan.end_hint(where, other, True, FORMATTER)
     assert hint.startswith("+") and hint.endswith("against what was measured")
+
+
+# ---- typed figures ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("key", "unit", "text", "expected"),
+    [
+        ("income", "money", "4,400", 10),
+        ("income", "money", "4,400.00€", 10),
+        ("income", "percent", "+10%", 10),
+        ("income", "money", "10 %", 10),
+        ("income", "money", "1,000", "Between 2,000.00€ and 6,000.00€"),
+        ("spending", "percent", "−5%", -5),
+        # 1,000 is saved of the 4,000 that come in: all of it is a quarter
+        ("net_assets", "money", "500", 12.5),
+        ("net_assets", "percent", "50", 12.5),
+        ("net_assets", "percent", "100%", 25),
+        ("net_assets", "money", "-500", -12.5),
+        ("net_assets", "money", "2,000", "Between -2,000.00€ and 1,000.00€"),
+        # What was measured, typed again, is where the slider started
+        ("net_assets", "money", "600.00", 15),
+        # 400 stays in the budget
+        ("to_goal", "money", "100", 25),
+        ("to_goal", "percent", "50", 50),
+        ("assets_return", "percent", "7.25", 7.3),
+        # Commas are not the decimals of this budget
+        ("assets_return", "percent", "7,25", "Not a number"),
+        ("net_assets", "money", "−500", -12.5),
+        ("to_goal", "percent", "-0.4", 0),
+        ("assets_return", "percent", "20", "Between −5.0% and 15.0%"),
+        ("years", "years", "25.6", 26),
+        ("years", "years", "10%", "Type it without %"),
+        ("years", "years", "5²", "Not a number"),
+        ("years", "years", "1" * 30, "Between 1 year and 40 years"),
+        ("years", "years", "1" * 400, "Not a number"),
+        ("income", "percent", "1" * 400, "Not a number"),
+        ("income", "money", "1" * 30, "Not a number"),
+        ("income", "money", "lots", "Not a number"),
+        ("income", "percent", "1.2.3", "Not a number"),
+    ],
+)
+def test_a_typed_figure_puts_its_slider_where_it_makes_that_figure(
+    key: str, unit: figures.Unit, text: str, expected: float | str
+):
+    fit = found()
+    built = plan.build(page(fit), fit, {})
+
+    read = figures.read(key, unit, text, built, fit, FORMATTER)
+
+    assert read == (expected if isinstance(expected, str) else pytest.approx(expected))
+
+
+def test_what_was_measured_typed_again_is_no_change():
+    fit = found(to_assets=0.1049)
+    built = plan.build(page(fit), fit, {})
+
+    # 419.60€ shows next to the slider; typed, it is the start, not a slider moved
+    shown = figures.figures("net_assets", built, fit, FORMATTER)
+    assert [f.text for f in shown] == ["419.60€", "42%"]
+    assert figures.read("net_assets", "money", "419.60", built, fit, FORMATTER) == (
+        built.start.net_assets
+    )
+
+
+def test_a_figure_that_does_not_move_with_its_slider_is_not_typed():
+    # Everything saved goes to assets: nothing stays for the goal's share to be an amount of
+    fit = found(to_assets=0.25)
+    built = plan.build(page(fit), fit, {})
+
+    money = next(f for f in figures.figures("to_goal", built, fit, FORMATTER) if f.unit == "money")
+
+    assert money.text == "0.00€"
+    assert not money.editable
+    assert figures.read("to_goal", "money", "100", built, fit, FORMATTER) == "Not a number"
+
+
+def test_less_than_half_a_point_off_reads_as_the_amount_alone():
+    fit = found()
+    built = plan.build(page(fit), fit, {"income": 0.3})
+
+    assert [f.text for f in figures.figures("income", built, fit, FORMATTER)] == ["4,012.00€", ""]
+
+
+def test_a_budget_with_comma_decimals_reads_them_in_percentages_and_amounts():
+    euros = Formatter(
+        "DD/MM/YYYY",
+        FORMATTER.currency_format.model_copy(
+            update={"decimal_separator": ",", "group_separator": "."}
+        ),
+    )
+    fit = found()
+    built = plan.build(page(fit), fit, {})
+
+    assert figures.read("assets_return", "percent", "7,25", built, fit, euros) == pytest.approx(7.3)
+    assert figures.read("income", "money", "4.400,00", built, fit, euros) == pytest.approx(10)

@@ -498,7 +498,19 @@ one only when the months cover three years and 5% a year otherwise.
   an "i" next to its name tells the rest: what the assets returned and over how long, that
   a return needs three years of months to be used and 5% a year stands in until then
   ("Pick 3Y or All under Measured over to start from your own return"), or that the slider
-  ends before the figure. A slider that was moved gets a small undo arrow before its
+  ends before the figure. Every figure next to a slider can be typed instead of dragged,
+  for a round amount or a round percentage: it has a dotted underline (the accent on hover
+  and focus), and a click (Enter too) turns the figures into a field holding the one
+  clicked, without the currency ("5,394.72", "+8%"), with ✓ and ✗ (Enter, Escape), one
+  slider at a time. A plain number is in the unit of the figure clicked, a "%" at the end
+  makes it the percentage; a typed amount is kept as it reads, not moved to the slider's
+  steps. The slider's limits hold: past its ends (or past all that is saved, for the
+  assets) a red line under the field says "Between 2,000.00€ and 6,000.00€" and nothing
+  moves; "Not a number" for anything else. A figure that does not move with its slider
+  (the goal's amount when nothing stays in the budget) is not underlined and not typed.
+  An open field and what is in it survive a sync. A typed figure is kept as the slider's
+  own value, a share: 300.00€ into assets is a share of what comes in, so it follows Income
+  when that moves afterwards, as the slider always did. A slider that was moved gets a small undo arrow before its
   value that puts that one back, and "Reset all" (ghost, small, the same arrow) shows in
   the card's title row once anything is moved. Each track carries a tick where the slider
   started; between the tick and the thumb the track is a clearer grey when it was moved
@@ -780,7 +792,8 @@ repeats them for agents with the build contract and the test routine; keep the t
 4. **Bank logos are 2:1** (`viewBox 0 0 120 60`, centered, 8% padding, white tile) and are
    rendered only through `bank_logo`; every tile in a grid has the same size.
 5. **A number in a row is edited inline**: pencil, input in place, ✓ and ✗ (Enter, Escape),
-   one row at a time, ✓ is the confirmation.
+   one row at a time, ✓ is the confirmation. The figures next to the Plan's sliders are
+   their own pencil: the figure, dotted underlined, is the button.
 6. **Pick up to N with chips**, with a "3 of 6" counter and dimmed chips at the limit; never a
    capped dropdown.
 7. **Settings of one thing live in a dialog behind a cog**; saving is immediate, no tab wide
