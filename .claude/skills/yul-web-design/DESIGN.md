@@ -508,7 +508,9 @@ one only when the months cover three years and 5% a year otherwise.
   assets) a red line under the field says "Between 2,000.00€ and 6,000.00€" and nothing
   moves; "Not a number" for anything else. A figure that does not move with its slider
   (the goal's amount when nothing stays in the budget) is not underlined and not typed.
-  An open field and what is in it survive a sync. A slider that was moved gets a small undo arrow before its
+  An open field and what is in it survive a sync. A typed figure is kept as the slider's
+  own value, a share: 300.00€ into assets is a share of what comes in, so it follows Income
+  when that moves afterwards, as the slider always did. A slider that was moved gets a small undo arrow before its
   value that puts that one back, and "Reset all" (ghost, small, the same arrow) shows in
   the card's title row once anything is moved. Each track carries a tick where the slider
   started; between the tick and the thumb the track is a clearer grey when it was moved

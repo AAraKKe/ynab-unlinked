@@ -467,6 +467,13 @@ async def test_a_figure_is_typed_in_place_of_dragging_its_slider(
 
     await eventually(lambda: texts(user, "plan-spending-value") == "1,170.00€ · −10%")
 
+    # Accepted as it opened, a rounded figure leaves the slider where it is
+    user.find(marker="plan-income-percent").click()
+    user.find(marker="plan-income-input").trigger("keydown.enter")
+
+    await user.should_not_see(marker="plan-income-input")
+    assert user.find(marker="plan-income").elements.pop().value == pytest.approx(50 / 3)
+
     # Still there on the next visit
     await user.open("/plan")
     await user.should_see(marker="plan-saving", retries=20)
@@ -989,10 +996,17 @@ def test_the_end_is_compared_with_what_was_measured_once_the_plan_differs():
         # 400 stays in the budget
         ("to_goal", "money", "100", 25),
         ("to_goal", "percent", "50", 50),
-        ("assets_return", "percent", "7,25", 7.3),
+        ("assets_return", "percent", "7.25", 7.3),
+        # Commas are not the decimals of this budget
+        ("assets_return", "percent", "7,25", "Not a number"),
+        ("net_assets", "money", "−500", -12.5),
+        ("to_goal", "percent", "-0.4", 0),
         ("assets_return", "percent", "20", "Between −5.0% and 15.0%"),
         ("years", "years", "25.6", 26),
-        ("years", "years", "10%", "Not a number"),
+        ("years", "years", "10%", "Type it without %"),
+        ("years", "years", "5²", "Not a number"),
+        ("years", "years", "1" * 30, "Between 1 year and 40 years"),
+        ("income", "money", "1" * 30, "Not a number"),
         ("income", "money", "lots", "Not a number"),
         ("income", "percent", "1.2.3", "Not a number"),
     ],
@@ -1013,7 +1027,8 @@ def test_what_was_measured_typed_again_is_no_change():
     built = plan.build(page(fit), fit, {})
 
     # 419.60€ shows next to the slider; typed, it is the start, not a slider moved
-    assert figures.knob_value("net_assets", built, fit, FORMATTER) == "419.60€ · 42%"
+    shown = figures.figures("net_assets", built, fit, FORMATTER)
+    assert [f.text for f in shown] == ["419.60€", "42%"]
     assert figures.read("net_assets", "money", "419.60", built, fit, FORMATTER) == (
         built.start.net_assets
     )
@@ -1029,3 +1044,24 @@ def test_a_figure_that_does_not_move_with_its_slider_is_not_typed():
     assert money.text == "0.00€"
     assert not money.editable
     assert figures.read("to_goal", "money", "100", built, fit, FORMATTER) == "Not a number"
+
+
+def test_less_than_half_a_point_off_reads_as_the_amount_alone():
+    fit = found()
+    built = plan.build(page(fit), fit, {"income": 0.3})
+
+    assert [f.text for f in figures.figures("income", built, fit, FORMATTER)] == ["4,012.00€", ""]
+
+
+def test_a_budget_with_comma_decimals_reads_them_in_percentages_and_amounts():
+    euros = Formatter(
+        "DD/MM/YYYY",
+        FORMATTER.currency_format.model_copy(
+            update={"decimal_separator": ",", "group_separator": "."}
+        ),
+    )
+    fit = found()
+    built = plan.build(page(fit), fit, {})
+
+    assert figures.read("assets_return", "percent", "7,25", built, fit, euros) == pytest.approx(7.3)
+    assert figures.read("income", "money", "4.400,00", built, fit, euros) == pytest.approx(10)

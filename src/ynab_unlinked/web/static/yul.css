@@ -1372,8 +1372,7 @@ body.body--light .yul-imp-body { background: rgba(15, 23, 42, .03); }
 /* As tall as the way back, so the row does not move when it shows */
 .yul-knob > .yul-row { min-height: 22px; }
 .yul-knob-l { font-size: 13px; color: var(--text-2); }
-.yul-knob-v { font-size: 13px; font-weight: 600; white-space: nowrap; }
-.yul-knob-v { display: inline-flex; align-items: baseline; gap: 4px; }
+.yul-knob-v { display: inline-flex; align-items: baseline; gap: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 /* A figure next to a slider is a button that opens a field for it: a dotted underline says
    it can be typed, the accent says so on hover and focus */
 .yul-knob-fig { cursor: text; border-bottom: 1px dotted var(--text-3); outline: none; border-radius: 2px; }

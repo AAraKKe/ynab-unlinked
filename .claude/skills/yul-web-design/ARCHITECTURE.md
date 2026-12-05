@@ -1169,7 +1169,7 @@ web/
       figures.py       pure: the figures next to each slider and reading a typed one: Unit
                        (money, percent, years), UNITS, units(key), Figure (unit, text, scale,
                        offset: figure = scale × value + offset; editable), figures(key, plan,
-                       fit, formatter), knob_value, draft(figure, value, currency_format),
+                       fit, formatter), draft(figure, value, currency_format),
                        read(key, unit, text, plan, fit, formatter) -> the slider's value, or
                        what to say ("Not a number", "Between … and …"): a trailing % reads the
                        percentage, the slider's ends and the assets' ceiling hold

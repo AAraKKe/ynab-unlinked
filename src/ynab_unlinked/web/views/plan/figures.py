@@ -9,8 +9,9 @@ figures it can be. Everything here is plain Python, tested directly.
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from ynab_unlinked.config.models.v2 import CurrencyFormat
@@ -32,6 +33,8 @@ UNITS: dict[str, tuple[Unit, ...]] = {
 percentage alone."""
 
 NOT_A_NUMBER = "Not a number"
+NO_PERCENT = "Type it without %"
+_NUMBER = re.compile(r"([+-]?)(\d*)(?:\.(\d*))?", re.ASCII)
 
 
 def units(key: str) -> tuple[Unit, ...]:
@@ -100,26 +103,20 @@ def figures(key: str, plan: Plan, found: Fit, formatter: Formatter) -> list[Figu
                 text = years_text(value)
             case _ if key in ("income", "spending"):
                 # No change from what was measured reads as the amount alone
-                text = f"{value:+.0f}%".replace("-", "−") if value else ""
+                text = f"{value:+.0f}%".replace("-", "−") if round(value) else ""
             case _ if key == "net_assets":
                 # Of what is saved; when assets give back, the amount alone
                 text = percent(figure) if line and figure >= 0 else ""
             case _:
-                text = percent(figure, _digits(key, unit))
+                text = percent(figure, _digits(key))
         shown.append(Figure(unit, text, scale, offset))
     return shown
 
 
-def knob_value(key: str, plan: Plan, found: Fit, formatter: Formatter) -> str:
-    """What stands next to a slider: its value, and the amount it makes where it is a share."""
-    return " · ".join(f.text for f in figures(key, plan, found, formatter) if f.text)
-
-
-def _digits(key: str, unit: Unit) -> int:
-    """The decimals a figure is shown with, and a typed one is rounded to."""
-    if unit == "percent" and key not in ("income", "spending", "net_assets", "to_goal"):
-        return 1
-    return 0
+def _digits(key: str) -> int:
+    """The decimals a percentage is shown with, and a typed one is rounded to: one for the
+    returns and inflation, none for the shares."""
+    return 0 if key in ("income", "spending", "net_assets", "to_goal") else 1
 
 
 def draft(figure: Figure, value: float, currency_format: CurrencyFormat) -> str:
@@ -131,21 +128,20 @@ def draft(figure: Figure, value: float, currency_format: CurrencyFormat) -> str:
     return figure.text
 
 
-def _number(text: str) -> float | None:
-    """A plain number, `.` or `,` before its decimals; a sign before it, `−` included."""
-    text = text.strip().replace("−", "-").replace(" ", "")
-    sign = -1 if text.startswith("-") else 1
-    text = text.lstrip("+-")
-    whole, _, decimals = text.replace(",", ".").partition(".")
-    if not whole.isdigit() and not (not whole and decimals.isdigit()):
+def _number(text: str, decimal_separator: str) -> float | None:
+    """A plain number with a sign before it, `−` included: ASCII digits, `.` or the budget's
+    own separator before its decimals."""
+    text = text.replace(" ", "").replace(decimal_separator, ".")
+    match = _NUMBER.fullmatch(text.replace(",", "\0"))
+    if match is None or not (match[2] or match[3]):
         return None
-    if decimals and not decimals.isdigit():
-        return None
-    return sign * float(f"{whole or 0}.{decimals or 0}")
+    sign = -1 if match[1] == "-" else 1
+    return sign * float(f"{match[2] or 0}.{match[3] or 0}")
 
 
 def _rounded(value: float, digits: int) -> float:
-    return float(Decimal(str(value)).quantize(Decimal(1).scaleb(-digits), ROUND_HALF_UP))
+    """`value` to `digits` decimals, halves away from zero."""
+    return math.copysign(math.floor(abs(value) * 10**digits + 0.5) / 10**digits, value) + 0.0
 
 
 def read(
@@ -163,12 +159,13 @@ def read(
     slider's own limits hold: its ends and, for what ends up in assets, all that is saved.
     A figure typed is kept as it reads, not moved to the nearest step of the slider.
     """
-    text = text.strip()
-    if text.endswith("%"):
+    text = text.strip().replace("−", "-")
+    percentage = text.endswith("%")
+    if percentage:
         unit, text = "percent", text[:-1]
     line = _line(key, unit, plan, found)
     if line is None or line[0] == 0:
-        return NOT_A_NUMBER
+        return NO_PERCENT if percentage else NOT_A_NUMBER
     if unit == "money":
         milliunits = read_amount(text, formatter.currency_format)
         if milliunits is None:
@@ -176,10 +173,10 @@ def read(
         typed = float(milliunits)
         tolerance = 10 ** (3 - formatter.currency_format.decimal_digits) / 2
     else:
-        number = _number(text)
+        number = _number(text, formatter.currency_format.decimal_separator)
         if number is None:
             return NOT_A_NUMBER
-        digits = _digits(key, unit)
+        digits = _digits(key) if unit == "percent" else 0
         typed = _rounded(number, digits)
         tolerance = 10**-digits / 2
     figure = Figure(unit, text, *line)
@@ -196,7 +193,7 @@ def read(
     if abs(figure.at(start) - typed) < tolerance:
         # What was measured, typed again: the slider goes back to it, no change
         return start
-    return min(max(figure.value_for(typed), low), high)
+    return min(max(figure.value_for(typed), low), high) + 0.0
 
 
 def _say(figure: Figure, value: float, key: str, formatter: Formatter) -> str:
@@ -206,4 +203,4 @@ def _say(figure: Figure, value: float, key: str, formatter: Formatter) -> str:
         case "years":
             return years_text(value)
         case _:
-            return percent(value, _digits(key, "percent"))
+            return percent(value, _digits(key))

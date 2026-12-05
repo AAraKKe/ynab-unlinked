@@ -8,7 +8,7 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ynab import TransactionClearedStatus
 
@@ -191,7 +191,12 @@ def parse_amount_to_milliunits(
     whole = (match["whole"] or "0").replace(",", "")
     fraction = match["fraction"] or match["bare_fraction"] or "0"
     value = Decimal(f"{whole}.{fraction}") * 1000
-    milliunits = int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    try:
+        milliunits = int(value.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        # More digits than a Decimal holds: no balance is that big
+        logger.warning("Could not parse currency value: %s", text)
+        return None
     return -milliunits if signs.startswith("-") else milliunits
 
 

@@ -106,6 +106,8 @@ class PlanView:
         """The figure being typed, by slider and unit; one at a time. Kept across a sync."""
         self.draft = ""
         """What is typed in it."""
+        self.opened = ""
+        """What it opened with: accepted as it is, nothing moves."""
         self.hint = ""
         self.hints: dict[str, ui.label] = {}
         self.resets: dict[str, ui.button] = {}
@@ -202,7 +204,7 @@ class PlanView:
         self.cancel_figure()
         currency_format = state().require_formatter().currency_format
         self.editing = (key, unit)
-        self.draft = figures.draft(figure, getattr(plan.knobs, key), currency_format)
+        self.draft = self.opened = figures.draft(figure, getattr(plan.knobs, key), currency_format)
         self.hint = ""
         self._edit(key, unit)
 
@@ -226,6 +228,10 @@ class PlanView:
         if self.editing is None or page is None or page.fit is None or plan is None:
             return
         key, unit = self.editing
+        if self.draft.strip() == self.opened:
+            # The figure as it reads is rounded: setting it would move the slider
+            self.cancel_figure()
+            return
         formatter = state().require_formatter()
         value = figures.read(key, unit, self.draft, plan, page.fit, formatter)
         if isinstance(value, str):
