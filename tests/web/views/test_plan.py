@@ -1006,6 +1006,8 @@ def test_the_end_is_compared_with_what_was_measured_once_the_plan_differs():
         ("years", "years", "10%", "Type it without %"),
         ("years", "years", "5²", "Not a number"),
         ("years", "years", "1" * 30, "Between 1 year and 40 years"),
+        ("years", "years", "1" * 400, "Not a number"),
+        ("income", "percent", "1" * 400, "Not a number"),
         ("income", "money", "1" * 30, "Not a number"),
         ("income", "money", "lots", "Not a number"),
         ("income", "percent", "1.2.3", "Not a number"),

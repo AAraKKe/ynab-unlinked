@@ -136,7 +136,9 @@ def _number(text: str, decimal_separator: str) -> float | None:
     if match is None or not (match[2] or match[3]):
         return None
     sign = -1 if match[1] == "-" else 1
-    return sign * float(f"{match[2] or 0}.{match[3] or 0}")
+    number = sign * float(f"{match[2] or 0}.{match[3] or 0}")
+    # More digits than a float holds is no figure of a plan
+    return number if math.isfinite(number) else None
 
 
 def _rounded(value: float, digits: int) -> float:
