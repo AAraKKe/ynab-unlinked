@@ -1,10 +1,11 @@
 """The Plan view: four tiles, the sliders, net worth ahead and the goal.
 
-The sliders start at what the months measured (`data.measured`). Moving one draws another
-plan in place: the tiles, the words next to each slider and the charts follow without the
-page being built again, and the plan of what was measured stays as a dashed line. What was
-moved, the months measured, the money and the grouping are kept in the browser's preferences,
-so the plan is still there after a sync or on the next visit.
+The sliders start at what the months measured (`data.measured`). Moving one, or typing one
+of the figures next to it (`editor`), draws another plan in place: the tiles, the words next
+to each slider and the charts follow without the page being built again, and the plan of
+what was measured stays as a dashed line. What was moved, the months measured, the money and
+the grouping are kept in the browser's preferences, so the plan is still there after a sync
+or on the next visit.
 """
 
 from __future__ import annotations
@@ -39,7 +40,9 @@ from ynab_unlinked.web.components.plan_chart import (
 )
 from ynab_unlinked.web.state import state
 from ynab_unlinked.web.storage import user_storage
-from ynab_unlinked.web.views.plan import data
+from ynab_unlinked.web.views.plan import data, figures
+from ynab_unlinked.web.views.plan.editor import KnobFigures
+from ynab_unlinked.web.views.plan.figures import Unit
 
 _KEY = "yul.plan"
 """What the user set on the page, per browser: `window`, `money`, `grouping`, `returns` and
@@ -91,12 +94,19 @@ class PlanView:
             dict(cast(dict[str, object], changes)) if isinstance(changes, dict) else {}
         )
         self.page: data.PlanPage | None = None
+        self.plan: data.Plan | None = None
+        """The plan on the page, as last drawn."""
         self.quiet = False
         """Sliders are being put back by the page, not moved by the user."""
         self.title: ui.label | None = None
         self.tiles: dict[str, _Tile] = {}
         self.sliders: dict[str, ui.slider] = {}
-        self.values: dict[str, ui.label] = {}
+        self.figures: dict[str, KnobFigures] = {}
+        self.editing: tuple[str, Unit] | None = None
+        """The figure being typed, by slider and unit; one at a time. Kept across a sync."""
+        self.draft = ""
+        """What is typed in it."""
+        self.hint = ""
         self.hints: dict[str, ui.label] = {}
         self.resets: dict[str, ui.button] = {}
         self.stays: ui.label | None = None
@@ -131,6 +141,13 @@ class PlanView:
         self.body.clear()
         with self.body:
             self._draw(page)
+        if self.editing is not None:
+            # A sync drew the page again while a figure was being typed: open it again
+            key, unit = self.editing
+            if key in self.figures:
+                self._edit(key, unit)
+            else:
+                self.editing = None
 
     # ---- what the user sets ------------------------------------------------------------------
 
@@ -173,6 +190,61 @@ class PlanView:
         if self.page is not None and self.page.fit is not None:
             start = data.measured(self.page.fit)
             self._stand(start, start)
+
+    def open_figure(self, key: str, unit: Unit) -> None:
+        """A figure next to a slider was clicked: a field for it, in place of the figures."""
+        plan, page = self.plan, self.page
+        if plan is None or page is None or page.fit is None:
+            return
+        figure = self.figures[key].shown.get(unit)
+        if figure is None or not figure.editable:
+            return
+        self.cancel_figure()
+        currency_format = state().require_formatter().currency_format
+        self.editing = (key, unit)
+        self.draft = figures.draft(figure, getattr(plan.knobs, key), currency_format)
+        self.hint = ""
+        self._edit(key, unit)
+
+    def _edit(self, key: str, unit: Unit) -> None:
+        def typed(text: str) -> None:
+            self.draft = text
+
+        self.resets[key].set_visibility(False)
+        self.figures[key].edit(
+            unit,
+            self.draft,
+            self.hint,
+            on_type=typed,
+            on_accept=self.accept_figure,
+            on_cancel=self.cancel_figure,
+        )
+
+    def accept_figure(self) -> None:
+        """Move the slider to the figure typed, or say why it cannot go there."""
+        page, plan = self.page, self.plan
+        if self.editing is None or page is None or page.fit is None or plan is None:
+            return
+        key, unit = self.editing
+        formatter = state().require_formatter()
+        value = figures.read(key, unit, self.draft, plan, page.fit, formatter)
+        if isinstance(value, str):
+            self.hint = value
+            self.figures[key].say(value)
+            return
+        self.cancel_figure()
+        self.move(key, value)
+
+    def cancel_figure(self) -> None:
+        """Close the field that is open, if any; the slider stays where it was."""
+        if self.editing is None:
+            return
+        key, _ = self.editing
+        self.editing, self.draft, self.hint = None, "", ""
+        if key in self.figures:
+            self.figures[key].close()
+            if self.plan is not None:
+                self.resets[key].set_visibility(key in data.moved(self.plan.knobs, self.plan.start))
 
     def _stand(self, knobs: data.Knobs, start: data.Knobs) -> None:
         """Keep where the sliders stand and draw the plan."""
@@ -267,7 +339,7 @@ class PlanView:
         if not page.position.savings and not found.assumptions.to_savings:
             skip.add("savings_return")
         known = {knob.key: knob for knob in data.KNOBS}
-        self.sliders, self.values, self.hints, self.resets = {}, {}, {}, {}
+        self.sliders, self.figures, self.hints, self.resets = {}, {}, {}, {}
         self.summaries, self.switches, self.after_note = {}, None, None
         with glass_card().classes("yul-plan-knobs").mark("plan-knobs"):
             with ui.element("div").classes("yul-row"):
@@ -363,9 +435,7 @@ class PlanView:
                 back.props["title"] = "Back to what was measured"
                 back.props["aria-label"] = f"{knob.label}: back to what was measured"
                 self.resets[knob.key] = back
-                self.values[knob.key] = (
-                    ui.label().classes("yul-knob-v yul-num").mark(f"plan-{knob.key}-value")
-                )
+                self.figures[knob.key] = KnobFigures(knob.key, knob.label, self.open_figure)
             slider = ui.slider(
                 min=knob.low, max=knob.high, step=knob.step, value=value, on_change=moved
             )
@@ -384,7 +454,7 @@ class PlanView:
         formatter = state().require_formatter()
         money = formatter.format_amount_milli
         found = page.fit
-        plan = data.build(page, found, self.changes)
+        plan = self.plan = data.build(page, found, self.changes)
         real = self.money == "today"
         years = data.years_text(plan.knobs.years)
 
@@ -405,10 +475,11 @@ class PlanView:
         )
         self.tiles["free"].show("Financial independence", data.free_value(page, plan), FREE_HINT)
         somewhere_else = data.moved(plan.knobs, plan.start)
-        for key, label in self.values.items():
-            label.set_text(data.knob_value(key, plan, formatter))
+        for key, shown in self.figures.items():
+            shown.show(figures.figures(key, plan, found, formatter))
             self.hints[key].set_text(data.knob_hint(key, page, found, plan, formatter))
-            self.resets[key].set_visibility(key in somewhere_else)
+            typing = self.editing is not None and self.editing[0] == key
+            self.resets[key].set_visibility(key in somewhere_else and not typing)
         if self.stays is not None:
             self.stays.set_text(data.stays_note(plan, formatter))
         self.summaries["returns"].set_text(data.returns_summary(plan))

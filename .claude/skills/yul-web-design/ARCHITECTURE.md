@@ -1030,6 +1030,10 @@ web/
                        what Home, Net worth and Settings count (3.4.1); last_set_by_hand(), STALE_AFTER_DAYS
   buckets.py           STYLES (BucketStyle: title, group_title, series slot, colour per bucket),
                        NET_WORTH_ORDER, SETTINGS_ORDER, SERIES_BUCKETS
+  amounts.py           pure: plain_amount(milliunits, currency_format) (what an amount field
+                       starts with), read_amount(text, currency_format) (a typed amount in
+                       milliunits, the budget's separators first): Net worth's balances and
+                       the Plan's figures
   wording.py           pure (no NiceGUI): plural (re-exported from ynab_unlinked.text),
                        short_date, human_size, budget_caption,
                        ynab_error_message on classify (a timeout reads YNAB_TIMED_OUT, also
@@ -1067,7 +1071,8 @@ web/
                        amount of a transaction in a list, `yul-amt`, `in` on money in; value in
                        currency units); the helpers every view reuses:
                        set_class(el, name, on), clickable(el, handler, role="button") (role,
-                       tabindex, click and Enter), loading(text) / show_state(box, kind, text)
+                       tabindex, click and Enter), select_on_focus(field) (typing replaces
+                       what a field holds), loading(text) / show_state(box, kind, text)
                        (loading, error, ok lines), section_title(text, swatch=None),
                        card_switch(card, on, marker, title, on_change, aria_label=None) (the
                        live/off flip and the ui.switch of rule 3, marker on the switch; disabled
@@ -1152,16 +1157,28 @@ web/
                        comes after the goal), Knobs, mark(knob, value, high=None),
                        ceiling(fit, knobs) (all that is saved, as a share of income:
                        where the assets' slider ends), measured(fit),
-                       with_changes(start, changes), moved, assumptions(fit, knobs), Check
+                       with_changes(start, changes) (inside each range, not on its steps: a
+                       typed figure is kept as it reads), moved, assumptions(fit, knobs), Check
                        (since, until, said, was, off), PlanPage, Past, window_months, load,
                        Plan, build(page, fit, changes), worth, Timeline (behind, ahead,
                        until), timeline, by_type, goal_so_far, goal_ahead, goal_months, and
-                       the words (knob_value, knob_hint, end_hint, saving_hint, goal_value,
+                       the words (knob_hint, end_hint, saving_hint, goal_value,
                        goal_hint, free_value, stays_note, return_note, returns_summary,
                        after_summary, after_note,
                        check_note, measured_note)
+      figures.py       pure: the figures next to each slider and reading a typed one: Unit
+                       (money, percent, years), UNITS, units(key), Figure (unit, text, scale,
+                       offset: figure = scale × value + offset; editable), figures(key, plan,
+                       fit, formatter), knob_value, draft(figure, value, currency_format),
+                       read(key, unit, text, plan, fit, formatter) -> the slider's value, or
+                       what to say ("Not a number", "Between … and …"): a trailing % reads the
+                       percentage, the slider's ends and the assets' ceiling hold
+      editor.py        KnobFigures(key, label, on_open): a slider's figures as buttons
+                       (markers plan-<key>-value, plan-<key>-<unit>) and its inline field
+                       (plan-<key>-input, -accept, -cancel, -hint)
       view.py          PlanView (render reads the store; update() puts another plan on the
-                       page that is there) and the view
+                       page that is there; open_figure / accept_figure / cancel_figure, one
+                       figure typed at a time, kept across a sync) and the view
     spending/          /spending    tiles, by group, steady or swingy, categories
       data.py          DEFAULT_RANGE, SHOWN, WORDS (Word: text, pill kind, hint), ORDER,
                        UNRATED, load, word, spark, share, matches, filtered, MixPart,
@@ -1187,10 +1204,10 @@ web/
                                     from one core.finance.Period
       data.py          RANGES, MAX_PICKED, range_start, by_hand_pill, assign_slots,
                        Snapshot (notes: every month's note, for the charts' tooltips),
-                       load_snapshot, table_order, default_picked, parse_balance,
+                       load_snapshot, table_order, default_picked,
                        set_balance / set_balances (the one write: live balances, build and
                        create the adjustments in one batch), adjustment_entry (the activity
-                       entry), plain_amount, Drafts, read_drafts, diff_label, changed_count,
+                       entry), Drafts, read_drafts, diff_label, changed_count,
                        save_label (the "Update balances" fields, their changes and footer)
       flows.py         pure: TABS, RANGE_MONTHS, months_range (whole months), rules, load_period,
                        period_title, Step / bridge, rate_text, partial,

@@ -8,6 +8,7 @@ plain Python over the store and the config, tested directly.
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 
@@ -133,10 +134,11 @@ class Knobs:
         return replace(self, inflation=other.inflation, years=other.years) != other
 
 
-def _on_slider(knob: Knob, value: float) -> float:
-    """`value` on the knob's slider: inside its range, on one of its steps."""
-    steps = round((min(max(value, knob.low), knob.high) - knob.low) / knob.step)
-    return round(knob.low + steps * knob.step, 4)
+def _in_range(knob: Knob, value: float) -> float:
+    """`value` inside the knob's range. Not moved to one of its steps: a figure typed next
+    to the slider (3,500.00€ of income) is kept as it reads, and the slider snaps by itself
+    once it is dragged."""
+    return min(max(value, knob.low), knob.high)
 
 
 def mark(knob: Knob, value: float, high: float | None = None) -> float:
@@ -165,7 +167,7 @@ def measured(found: Fit) -> Knobs:
     """The sliders at what the months measured, each on its own scale.
 
     Inside the slider's range but not on one of its steps: a page that says "measured 300"
-    starts at 300, not at the nearest step. A slider snaps to its steps once it is moved.
+    starts at 300, not at the nearest step. A slider snaps to its steps once it is dragged.
     """
     base = found.assumptions
     start = Knobs()
@@ -193,9 +195,12 @@ def with_changes(start: Knobs, changes: Mapping[str, object]) -> Knobs:
     off, is ignored."""
     known = {knob.key: knob for knob in KNOBS}
     values: dict[str, float | bool] = {
-        key: _on_slider(known[key], float(value))
+        key: _in_range(known[key], float(value))
         for key, value in changes.items()
-        if key in known and isinstance(value, int | float) and not isinstance(value, bool)
+        if key in known
+        and isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
     }
     values |= {
         key: value for key, value in changes.items() if key in SWITCHES and isinstance(value, bool)
@@ -533,28 +538,6 @@ def percent(value: float, digits: int = 0) -> str:
 
 def years_text(years: float) -> str:
     return plural(round(years), "year")
-
-
-def knob_value(key: str, plan: Plan, formatter: Formatter) -> str:
-    """What stands next to a slider: its value, and the amount it makes where it is a share."""
-    knobs, yours = plan.knobs, plan.yours
-    money = formatter.format_amount_milli
-    value = getattr(knobs, key)
-    match key:
-        case "income" | "spending":
-            amount = money(round(yours.income if key == "income" else yours.spending))
-            return f"{amount} · {value:+.0f}%".replace("-", "−") if value else amount
-        case "net_assets":
-            net = yours.into_assets - yours.from_assets
-            if net < 0 or yours.saving <= 0:
-                return money(round(net))
-            return f"{money(round(net))} · {percent(net / yours.saving * 100)}"
-        case "to_goal":
-            return f"{percent(value)} · {money(round(max(yours.stays, 0) * yours.to_goal))}"
-        case "years":
-            return years_text(value)
-        case _:
-            return percent(value, 1)
 
 
 def _span(years: float) -> str:
