@@ -6,6 +6,21 @@ To help us keep our books in order, these release notes are automatically genera
 
 <!-- towncrier release notes start -->
 
+## ynab-unlinked 1.6.0 (2026-12-08)
+
+### On the Chopping Block (Use at your own risk!)
+* [[#181](https://github.com/AAraKKe/ynab-unlinked/issues/181)] `yul reconcile` lists every transaction not reconciled, so `--all` and `--buffer` do nothing anymore and will be removed.
+
+### Polished Until It Shines
+* [[#185](https://github.com/AAraKKe/ynab-unlinked/issues/185)] The Plan splits what is left over each month between investing and saving, each with its own slider, and says when the goal fills from what you save; every figure next to a slider can be typed instead of dragged, and one out of reach is said as it is typed.
+
+### Bugs Squashed, Peace Restored
+* [[#185](https://github.com/AAraKKe/ynab-unlinked/issues/185)] Buttons that cannot be pressed yet, such as Save before anything is typed, look it: they are dimmer than before.
+* [[#181](https://github.com/AAraKKe/ynab-unlinked/issues/181)] Reconcile always lists every transaction not reconciled, whatever its date: rows older than the last reconciliation were hidden while the sidebar still counted them, and the sidebar and Home now count only the cleared ones that can be reconciled.
+
+### For the Builders: Dev Experience Upgrades
+* [[#179](https://github.com/AAraKKe/ynab-unlinked/issues/179)] The tests cannot touch the settings, the budget copy or the keychain of the computer they run on, not even from work that outlives a test: the isolation is of the whole run and is never undone.
+
 ## ynab-unlinked 1.5.1 (2026-11-29)
 
 ### Bugs Squashed, Peace Restored
