@@ -1030,6 +1030,10 @@ web/
                        what Home, Net worth and Settings count (3.4.1); last_set_by_hand(), STALE_AFTER_DAYS
   buckets.py           STYLES (BucketStyle: title, group_title, series slot, colour per bucket),
                        NET_WORTH_ORDER, SETTINGS_ORDER, SERIES_BUCKETS
+  amounts.py           pure: plain_amount(milliunits, currency_format) (what an amount field
+                       starts with), read_amount(text, currency_format) (a typed amount in
+                       milliunits, the budget's separators first): Net worth's balances and
+                       the Plan's figures
   wording.py           pure (no NiceGUI): plural (re-exported from ynab_unlinked.text),
                        short_date, human_size, budget_caption,
                        ynab_error_message on classify (a timeout reads YNAB_TIMED_OUT, also
@@ -1067,7 +1071,8 @@ web/
                        amount of a transaction in a list, `yul-amt`, `in` on money in; value in
                        currency units); the helpers every view reuses:
                        set_class(el, name, on), clickable(el, handler, role="button") (role,
-                       tabindex, click and Enter), loading(text) / show_state(box, kind, text)
+                       tabindex, click and Enter), select_on_focus(field) (typing replaces
+                       what a field holds), loading(text) / show_state(box, kind, text)
                        (loading, error, ok lines), section_title(text, swatch=None),
                        card_switch(card, on, marker, title, on_change, aria_label=None) (the
                        live/off flip and the ui.switch of rule 3, marker on the switch; disabled
@@ -1148,20 +1153,46 @@ web/
       view.py          CashFlowView and the view
     plan/              /plan        tiles, the sliders, net worth ahead, the goal
       data.py          WINDOWS, CHECK_MONTHS, CHECK_MIN_MONTHS, KNOBS (Knob: key, label,
-                       low, high, step), SECTIONS, RETURNS, SWITCHES (key -> label: what
-                       comes after the goal), Knobs, mark(knob, value, high=None),
-                       ceiling(fit, knobs) (all that is saved, as a share of income:
-                       where the assets' slider ends), measured(fit),
-                       with_changes(start, changes), moved, assumptions(fit, knobs), Check
+                       low, high, step; investing is a share of what is left over), SAVING
+                       (its own slider, kept as investing: Knobs.saving = 100 − investing),
+                       knob(key), stored(key), setting(key, value) (the knob a slider is
+                       kept as), is_moved(plan, key), SECTIONS, RETURNS, SWITCHES (key ->
+                       label: what comes after the goal), Knobs, mark(knob, value),
+                       measured(fit) (investing: put in less taken out over what was left
+                       over, 0 to 100),
+                       with_changes(start, changes) (inside each range, not on its steps: a
+                       typed figure is kept as it reads), moved, assumptions(fit, knobs) (to_assets from investing, to_goal 1:
+                       the goal fills from all that is saved), Check
                        (since, until, said, was, off), PlanPage, Past, window_months, load,
                        Plan, build(page, fit, changes), worth, Timeline (behind, ahead,
                        until), timeline, by_type, goal_so_far, goal_ahead, goal_months, and
-                       the words (knob_value, knob_hint, end_hint, saving_hint, goal_value,
-                       goal_hint, free_value, stays_note, return_note, returns_summary,
+                       the words (knob_hint, end_hint, saving_hint, goal_value,
+                       goal_hint (at the soonest), free_value, left_note, goal_line,
+                       pace_note (the goal's pace and YNAB's date against it), on_cents,
+                       split(plan, currency_format) (left over, invested, saved on the cent:
+                       the two add up to the first), said(position, fit) (what the check's
+                       plan says),
+                       return_note, returns_summary,
                        after_summary, after_note,
                        check_note, measured_note)
+      figures.py       pure: the figures next to each slider and reading a typed one: Unit
+                       (money, percent, years), UNITS, units(key), Figure (unit, text, scale,
+                       offset: figure = scale × value + offset; amount: as it reads;
+                       editable), figures(key, plan,
+                       fit, formatter),
+                       draft(figure, currency_format),
+                       read(key, unit, text, plan, fit, formatter) -> the knob to keep by key
+                       ({key: value}; saving gives {"investing": 100 − value}), or what to say
+                       ("Not a number", "Between … and …"): a trailing % reads the
+                       percentage, the slider's ends hold; check(...) -> what read says that no more
+                       typing can put right, "" otherwise: said as the field is typed
+      editor.py        KnobFigures(key, label, on_open): a slider's figures as buttons
+                       (markers plan-<key>-value, plan-<key>-<unit>) and its inline field
+                       (plan-<key>-input, -accept, -cancel, -hint)
       view.py          PlanView (render reads the store; update() puts another plan on the
-                       page that is there) and the view
+                       page that is there; open_figure / type_figure (checks as it is typed)
+                       / accept_figure / cancel_figure, one figure typed at a time, kept
+                       across a sync) and the view
     spending/          /spending    tiles, by group, steady or swingy, categories
       data.py          DEFAULT_RANGE, SHOWN, WORDS (Word: text, pill kind, hint), ORDER,
                        UNRATED, load, word, spark, share, matches, filtered, MixPart,
@@ -1187,10 +1218,10 @@ web/
                                     from one core.finance.Period
       data.py          RANGES, MAX_PICKED, range_start, by_hand_pill, assign_slots,
                        Snapshot (notes: every month's note, for the charts' tooltips),
-                       load_snapshot, table_order, default_picked, parse_balance,
+                       load_snapshot, table_order, default_picked,
                        set_balance / set_balances (the one write: live balances, build and
                        create the adjustments in one batch), adjustment_entry (the activity
-                       entry), plain_amount, Drafts, read_drafts, diff_label, changed_count,
+                       entry), Drafts, read_drafts, diff_label, changed_count,
                        save_label (the "Update balances" fields, their changes and footer)
       flows.py         pure: TABS, RANGE_MONTHS, months_range (whole months), rules, load_period,
                        period_title, Step / bridge, rate_text, partial,
@@ -1611,11 +1642,12 @@ Sidebar: `nav-group-finances` above `nav-networth`, `nav-cashflow`, `nav-spendin
 #### Plan
 
 `plan-title`, `plan-info`, `money-{today|future}`, `money-info`; tiles `plan-end`,
-`plan-saving`, `plan-goal`, `plan-free`; `plan-knobs`, `plan-reset` ("Reset all", hidden until
+`plan-left_over`, `plan-goal`, `plan-free`; `plan-knobs`, `plan-reset` ("Reset all", hidden until
 a slider is moved), `knob-{key}` (the row), `plan-{key}` (its `ui.slider`, with `--mark` in
 its style: where it started, 0 to 100), `plan-{key}-value`, `plan-{key}-reset` (hidden while
-the slider is where it started), with key one of `income`, `spending`, `net_assets`,
-`to_goal` (only with a goal), `assets_return`, `plan-stays` (the sum under the assets' slider),
+the slider is where it started), with key one of `income`, `spending`, `investing`,
+`saving`, `assets_return`, `plan-left` (what investing and saving split, next to their
+title), `plan-goal-line` (when the goal fills, under saving, only with a goal),
 `plan-returns` (the heading that opens the returns, `aria-expanded`), `plan-returns-summary`,
 `plan-returns-body`, `plan-assets_return-info` and its `-note`, `plan-after` (the heading
 that opens what comes after the goal, only with a goal), `plan-after-summary`,
@@ -1623,7 +1655,8 @@ that opens what comes after the goal, only with a goal), `plan-after-summary`,
 `plan-after-note`,
 `savings_return` (only with savings), `inflation`, `years`; `window-{6M|1Y|3Y|All}`,
 `plan-months`; `grouping-{total|type}`, `plan-chart`, `plan-check` (only when the budget goes
-back far enough); `plan-goal-card`, `plan-goal-chart` (only with a goal); `plan-empty`.
+back far enough); `plan-goal-card`, `plan-goal-chart`, `plan-goal-pace` (only with a goal,
+the pace hidden once it is reached); `plan-empty`.
 
 What the user set is kept per browser under `yul.plan` (`window`, `money`, `grouping`,
 `returns` and `after`: whether those groups are open, `changes`: only the sliders moved
@@ -1631,10 +1664,10 @@ and the switches flipped, by key), so
 a slider left alone follows what the months
 measure the next time. A slider move calls `PlanView.update()`: the tiles, the words and
 the charts' options change in place, nothing is rebuilt. A slider starts exactly on what
-was measured (`measured` only keeps it inside the range) and snaps to its steps once it is
-moved (`with_changes`). The assets' slider ends at `ceiling()`: `PlanView._place` sets its
-`max` and its `--mark` on every update, since both move with income and spending, and
-`build` keeps the knob under it.
+was measured (`measured` only keeps it inside the range) and a typed figure is kept as it
+reads (`with_changes` keeps it inside the range, not on a step); a dragged slider moves by
+its steps. Saving is investing's other side: `PlanView._place` puts it at 100 − investing
+with `quiet` on, so placing it is not a move, and its `--mark` is set once, when drawn.
 
 The check (`PlanPage.check`) is the plan as `load` would have made it `CHECK_MONTHS` (12)
 ago, with the same window and nothing read after that day, projected to the end of the last

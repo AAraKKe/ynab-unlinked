@@ -455,8 +455,8 @@ asks for a longer range.
 ### Plan
 
 Where this is heading, and what would change it. The plan starts from what was measured
-over the last complete months (12 by default): a month's income, spending and where the
-saving went. Each slider says what was measured under it. Two figures may not be the
+over the last complete months (12 by default): a month's income, spending and how what was
+left over was split between investing and saving. Each slider says what was measured under it. Two figures may not be the
 budget's own: inflation (2% until changed), and the assets' return, which is the measured
 one only when the months cover three years and 5% a year otherwise.
 
@@ -464,48 +464,69 @@ one only when the months cover three years and 5% a year otherwise.
   worked out, and on the right the pills "Today's money · With inflation" with their own
   "i". Today's money (the default) takes the rise of prices out of the figures ahead.
 - **Tiles**: Net worth in N years (under it "150,433.45€ today", or "+104,158.90€ against
-  what was measured" once a slider is moved), Saved a month ("58% of what comes in"), Goal
+  what was measured" once a slider is moved), Left over a month ("58% of what comes in"), Goal
   reached ("May 2028", "reached", "not in 10 years"; under it the goal and its target, and
-  "3 months late" or "2 months early" against the date of YNAB's target when it has one),
+  "at the soonest" with a month: all that is saved goes to it),
   Financial independence (the month 4% of net worth a year covers the spending).
 - **What if** (a card on the left, the first thing on a narrow window): the sliders in
-  small caps groups, a hairline between them, in this order: Each month, Assets, The
-  goal, How far, and Returns, which is folded. *Each month*: Income and Spending, as a change in percent with the
-  amount it makes ("5,394.72€ · +8%"). *Assets*: Ends up in assets, what was put into them less what was taken out,
-  as an amount and its share of what is saved ("501.00€ · 29%", under it "of what you save
-  · measured 500.00€ in, 100.00€ out a month"). Shares that vest and are sold pass through
-  assets, so what went in can be more than was saved: the slider carries what was left
-  there, and the line under it keeps both figures. Below nothing, assets give money back
-  ("-300.00€", "assets give back · measured …"). The slider ends at all that is
-  saved ("1,700.00€ · 100%"): no more can end up in assets than was not spent, and the
-  end moves with the Income and Spending sliders. Under it, in text-2, the sum: "Left in the
-  budget: 1,700.00€ saved − 501.00€ into assets = 1,199.00€ a month" ("+ 300.00€ out of
-  assets" when they give back; ", made up from cash" when it is negative). *The goal*:
-  Goes to the goal, a share of that ("17% · 203.83€", under it "of the 1,199.00€ left in
-  the budget · measured 200.00€ a month"), so it fits whatever the assets take.
-  Under the goal's slider one folded row, "ONCE REACHED  nothing
-  changes" and a chevron, opens two switches, both off until flipped since nothing in a
-  budget says what a goal is for: "Its money is spent" (what it holds leaves net worth
-  the month after it is reached, and its line in the goal's chart ends there) and "Its
-  share goes to assets" (what it took a month is invested from then on). A line under
+  small caps groups, a hairline between them, in this order: Each month, Left over, How
+  far, and Returns, which is folded. *Each month*: Income and Spending, as a change in
+  percent with the amount it makes ("5,394.72€ · +8%"). *Left over*: what income leaves
+  after spending, said next to the title ("LEFT OVER  2,619.73€ a month", ", made up from
+  cash" when it is negative), split in two that always add up to it. Investing goes to
+  assets ("1,327.58€ · 51%", under it "measured 1,327.58€ into assets a month", or "…
+  in, … out of assets" when money also came out of them); Saving stays in savings and
+  cash ("1,292.15€ · 49%", under it "measured 1,292.15€ a month", like Investing). Each has its own slider, from 0 to 100% of what is left over, so either can be
+  set: moving one moves the other, and both get the undo arrow. The split starts at what
+  was measured: put into assets less taken out, over what was left over. Shares that vest
+  and are sold pass through assets, so that can be more than was left over (it starts at
+  100%) or less than nothing (it starts at 0%): nobody plans to take money out of assets
+  each month. When nothing is left over, nothing is invested and both amounts read
+  0.00€. The goal has no slider: it fills from all that is saved, and a line in text-2
+  under Saving says when: "Emergency fund gets to 20,000.00€ in Aug 2027 if all you save
+  goes to it" ("… does not get to 20,000.00€ in 10 years", "Nothing is saved: Emergency
+  fund stays at 12,400.00€", "Emergency fund holds its 20,000.00€"). That is the soonest
+  it can be: what is saved also keeps every other category and the cash, so the goal's
+  card says the pace it grew at too. Under that line one folded row, "ONCE REACHED
+  nothing changes" and a chevron, opens two switches, both off until flipped since
+  nothing in a budget says what a goal is for: "Its money is spent" (what it holds leaves
+  net worth the month after it is reached, and its line in the goal's chart ends there)
+  and "What you save is invested" (from then on, saving goes to assets too). A line under
   them says it in the plan's own figures: "Once it is reached in Mar 2029: 12,000.00€
-  leaves net worth, and 150.00€ a month goes to assets." The folded row reads "spent ·
-  share to assets". "Reset all" turns them off. *How far*: Years ahead ("until Nov 2036"), always in sight: it is the slider played
-  with most. *Returns*: one row, "RETURNS  assets 5.0% · inflation 2.0%" and a chevron,
-  that opens Assets return, Savings interest and Inflation on a click (Enter too) and stays
-  as it was left. Under each slider one faint line with what was measured. The assets'
-  return says only "measured over the last 3.0 years" or "a default: too little measured";
-  an "i" next to its name tells the rest: what the assets returned and over how long, that
-  a return needs three years of months to be used and 5% a year stands in until then
-  ("Pick 3Y or All under Measured over to start from your own return"), or that the slider
-  ends before the figure. A slider that was moved gets a small undo arrow before its
-  value that puts that one back, and "Reset all" (ghost, small, the same arrow) shows in
-  the card's title row once anything is moved. Each track carries a tick where the slider
-  started; between the tick and the thumb the track is a clearer grey when it was moved
-  down and the fill a paler accent when it was moved up, so how far it is from what was
-  measured shows at a glance. At the bottom "Measured over" with the pills `6M 1Y 3Y All`
-  and "12 complete months, Nov 2025 – Oct 2026". The goal's slider is not there without a
-  goal, nor Savings interest without savings.
+  leaves net worth, and 1,292.15€ a month goes to assets." The folded row reads "spent ·
+  then invested". "Reset all" turns them off. Without a goal there is no line and no
+  switches. *How far*: Years ahead ("until Nov 2036"), always in sight: it is the slider
+  played with most. *Returns*: one row, "RETURNS  assets 5.0% · inflation 2.0%" and a
+  chevron, that opens Assets return, Savings interest and Inflation on a click (Enter too)
+  and stays as it was left. Under each slider one faint line with what was measured. The
+  assets' return says only "measured over the last 3.0 years" or "a default: too little
+  measured"; an "i" next to its name tells the rest: what the assets returned and over how
+  long, that a return needs three years of months to be used and 5% a year stands in until
+  then ("Pick 3Y or All under Measured over to start from your own return"), or that the
+  slider ends before the figure. Every figure next to a slider can be typed instead of
+  dragged, for a round amount or a round percentage: it has a dotted underline (the
+  accent on hover and focus), and a click (Enter too) turns the figures into a field
+  holding the one clicked, without the currency ("5,394.72", "+8%"), with ✓ and ✗ (Enter,
+  Escape), one slider at a time. A plain number is in the unit of the figure clicked, a
+  "%" at the end makes it the percentage; a typed amount is kept as it reads, not moved to
+  the slider's steps. The slider's limits hold: past its ends a red line under the field
+  says "Between 2,000.00€ and 6,000.00€" and nothing moves; "Not a number" for anything
+  else. That line comes as the figure is typed, and ✓ is off while it shows, once no more
+  typing can put it right: past the end farthest from zero (7,000 of income, a minus for
+  investing), or a letter. Short of the near end (the 4 of 4,400) it waits for Enter. A
+  figure that does not move with its slider (the amounts of investing and saving when
+  nothing is left over) is not underlined and not typed. An open field and what is in it
+  survive a sync. A typed figure is kept as the slider's own value, a share: 300.00€
+  invested is a share of what is left over, so it follows Income and Spending when they
+  move afterwards, as the slider always did. A slider that was moved gets a small undo
+  arrow before its value that puts that one back, and "Reset all" (ghost, small, the same
+  arrow) shows in the card's title row once anything is moved. Each track carries a tick
+  where the slider started; between the tick and the thumb the track is a clearer grey
+  when it was moved down and the fill a paler accent when it was moved up, so how far it
+  is from what was measured shows at a glance. At the bottom "Measured over" with the
+  pills `6M 1Y 3Y All` and "12 complete months, Nov 2025 – Oct 2026". Savings interest is
+  not there without savings. A slider kept from an earlier plan that the page no longer
+  has is dropped.
 - **Net worth** (a card on the right) with the pills "Total · By type". Total: what was
   ("So far", text-2), the plan (accent, its end labelled), a soft accent band for assets
   returning two points more or less a year, and, once a slider is moved, the plan of what was
@@ -520,7 +541,12 @@ one only when the months cover three years and 5% a year otherwise.
 - **The goal** (a card under it, only with a goal): its name, "12,400.00€ of 20,000.00€ ·
   62%", then what it held, where the plan takes it and its target as a line across. A goal
   that is reached stays at its target, and the chart looks no further than a year past that
-  month. It is always shown as its category will read: the target is a fixed amount.
+  month. It is always shown as its category will read: the target is a fixed amount. Under
+  the chart, faint, the pace it grew at over the months measured: "It grew by 350.00€ a
+  month: at that pace, Oct 2028", then ", 3 months late", ", 2 months early" or ", on its
+  date" against the date of YNAB's target when it has one ("… not in 10 years"; "It did
+  not grow over the months measured"; "How fast it grows is not measured yet"; nothing
+  once it is reached).
 
 Moving a slider changes the tiles, the words and the charts in place; the lines follow the
 thumb (120ms). What was moved is still there after a sync and on the next visit, and a
@@ -780,7 +806,8 @@ repeats them for agents with the build contract and the test routine; keep the t
 4. **Bank logos are 2:1** (`viewBox 0 0 120 60`, centered, 8% padding, white tile) and are
    rendered only through `bank_logo`; every tile in a grid has the same size.
 5. **A number in a row is edited inline**: pencil, input in place, ✓ and ✗ (Enter, Escape),
-   one row at a time, ✓ is the confirmation.
+   one row at a time, ✓ is the confirmation. The figures next to the Plan's sliders are
+   their own pencil: the figure, dotted underlined, is the button.
 6. **Pick up to N with chips**, with a "3 of 6" counter and dimmed chips at the limit; never a
    capped dropdown.
 7. **Settings of one thing live in a dialog behind a cog**; saving is immediate, no tab wide

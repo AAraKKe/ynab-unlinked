@@ -31,6 +31,7 @@ from ynab_unlinked.core.balances import Adjustment
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import Store
 from ynab_unlinked.web import theme
+from ynab_unlinked.web.amounts import plain_amount
 from ynab_unlinked.web.state import AppState, state
 from ynab_unlinked.web.views.networth import data as networth_data
 from ynab_unlinked.web.views.networth import view as networth_view
@@ -220,14 +221,14 @@ def fast_tick(mocker: MockerFixture) -> None:
 
 
 def texts(user: User, marker: str) -> str:
-    """Every label under the elements with this marker, joined by spaces."""
+    """Every label with words under the elements with this marker, joined by spaces."""
     elements = user.find(marker=marker).elements
     assert elements, f"nothing marked {marker!r}"
     return " ".join(
         child.text
         for element in elements
         for child in element.descendants(include_self=True)
-        if isinstance(child, ui.label)
+        if isinstance(child, ui.label) and child.text
     )
 
 
@@ -743,7 +744,7 @@ def euros(config_v4: LatestConfig) -> CurrencyFormat:
 def test_a_balance_field_starts_without_the_currency(
     euros: CurrencyFormat, milliunits: int, expected: str
 ):
-    assert networth_data.plain_amount(milliunits, euros) == expected
+    assert plain_amount(milliunits, euros) == expected
 
 
 def test_drafts_count_the_changed_fields_and_refuse_text_that_is_not_a_number(

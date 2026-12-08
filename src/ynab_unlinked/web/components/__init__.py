@@ -351,6 +351,11 @@ def clickable(
     return element
 
 
+def select_on_focus(field: ui.input) -> None:
+    """Select the field's text whenever it gets focus, so typing replaces what it holds."""
+    field.on("focus", js_handler="(e) => e.target.select()")
+
+
 def loading(text: str) -> ui.label:
     """A spinner and a muted line: "Checking with YNAB…". Returns the line."""
     spinner()
@@ -501,6 +506,7 @@ __all__ = [
     "closed_pill",
     "run_dialog",
     "section_title",
+    "select_on_focus",
     "segmented_bar",
     "set_class",
     "share_bar",
