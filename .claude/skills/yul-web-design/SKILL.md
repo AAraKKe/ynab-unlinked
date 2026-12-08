@@ -35,7 +35,8 @@ same change. Never update a document to describe something you did not build.
    to a monogram. Every tile in a grid has the same size.
 5. **Editing a number in a row is inline.** A pencil icon button opens an input in place
    with ✓ (apply, also Enter) and ✗ (cancel, also Escape). One row edits at a time. The ✓
-   is the confirmation; no dialog on top of it.
+   is the confirmation; no dialog on top of it. The figures next to the Plan's sliders are
+   their own pencil: the figure, dotted underlined, is the button.
 6. **Pick up to N with chips, never a capped dropdown.** Selected chips are `on`, at the
    limit the rest are `off` with a title that says to remove one first, and a counter reads
    "3 of 6".
@@ -66,7 +67,7 @@ same change. Never update a document to describe something you did not build.
   `count_up(label, milliunits, currency_format)` (the one count up), `amount(value, formatter)`
   (the amount of a transaction in a list: "+" and the good tone on money in).
 - `components` helpers instead of hand rolled NiceGUI: `set_class(el, name, on)`,
-  `clickable(el, handler, role=...)` (Tab, click and Enter), `loading(text)` /
+  `clickable(el, handler, role=...)` (Tab, click and Enter), `select_on_focus(field)`, `loading(text)` /
   `show_state(box, "loading" | "error" | "ok", text)`, `section_title(text, swatch=)`,
   `card_switch(card, on=, marker=, title=, on_change=)` (rule 3; the marker stays on the
   `ui.switch`), `dialog_box(title, lede=)` + `run_dialog(dialog)` (rule 7's skeleton),
@@ -94,7 +95,8 @@ same change. Never update a document to describe something you did not build.
   (`shell.HOME_PATH`, `RECONCILE_PATH`, `NETWORTH_PATH`, `SETTINGS_PATH`, ...).
 - `state()`: config, client, store, `require_formatter()` (the one way to the formatter),
   loaders, `sync()`, `invalidate()`, `budget_accounts()`.
-- `web.wording` (`plural`, `short_date`, `human_size`, `ynab_error_message`, ...),
+- `web.amounts` (`plain_amount`, `read_amount`: an amount field's start and what was typed
+  in it), `web.wording` (`plural`, `short_date`, `human_size`, `ynab_error_message`, ...),
   `web.ynab` (`fetch_budgets`, `load_budget`, `fallback_accounts`), `web.buckets` (title and
   colour of each bucket), `web.accounts.STALE_AFTER_DAYS`. A view never imports another
   view: what two views share lives in one of these.

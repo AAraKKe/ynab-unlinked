@@ -27,13 +27,13 @@ from ynab_unlinked.core.balances import (
     build_adjustments,
     create_adjustments,
     net_worth,
-    parse_amount_to_milliunits,
 )
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import Store, StoredAccount
 from ynab_unlinked.text import plural
 from ynab_unlinked.web import accounts as tracking
 from ynab_unlinked.web.accounts import STALE_AFTER_DAYS
+from ynab_unlinked.web.amounts import read_amount
 from ynab_unlinked.web.buckets import NET_WORTH_ORDER
 from ynab_unlinked.ynab_api import Client
 
@@ -215,18 +215,6 @@ def default_picked(snapshot: Snapshot) -> list[str]:
 # ---- the balance write -----------------------------------------------------------------------
 
 
-def parse_balance(text: str, currency_format: CurrencyFormat) -> int | None:
-    """The typed balance in milliunits, with the budget's separators first, then plain."""
-    try:
-        return parse_amount_to_milliunits(
-            text,
-            decimal_separator=currency_format.decimal_separator,
-            group_separator=currency_format.group_separator,
-        )
-    except ValueError:
-        return parse_amount_to_milliunits(text)
-
-
 def set_balance(
     client: Client, config: LatestConfig, account_id: str, wanted: int, today: dt.date
 ) -> list[Adjustment]:
@@ -282,12 +270,6 @@ def adjustment_entry(
 # ---- the "Update balances" mode --------------------------------------------------------------
 
 
-def plain_amount(milliunits: int, currency_format: CurrencyFormat) -> str:
-    """A balance as the budget writes it, without the currency: what a balance field holds."""
-    plain = currency_format.model_copy(update={"display_symbol": False})
-    return Formatter("YYYY-MM-DD", plain).format_amount_milli(milliunits)
-
-
 @dataclass(frozen=True)
 class Drafts:
     """What the "Update balances" fields hold, read against the balances in the budget copy."""
@@ -317,7 +299,7 @@ def read_drafts(
     wanted: dict[str, int] = {}
     diffs: dict[str, int | None] = {}
     for account_id, text in typed.items():
-        value = parse_balance(text, currency_format)
+        value = read_amount(text, currency_format)
         diffs[account_id] = None if value is None else value - current[account_id]
         if value is not None and value != current[account_id]:
             wanted[account_id] = value

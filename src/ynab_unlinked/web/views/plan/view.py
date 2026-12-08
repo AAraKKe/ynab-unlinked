@@ -1,15 +1,17 @@
 """The Plan view: four tiles, the sliders, net worth ahead and the goal.
 
-The sliders start at what the months measured (`data.measured`). Moving one draws another
-plan in place: the tiles, the words next to each slider and the charts follow without the
-page being built again, and the plan of what was measured stays as a dashed line. What was
-moved, the months measured, the money and the grouping are kept in the browser's preferences,
-so the plan is still there after a sync or on the next visit.
+The sliders start at what the months measured (`data.measured`). Moving one, or typing one
+of the figures next to it (`editor`), draws another plan in place: the tiles, the words next
+to each slider and the charts follow without the page being built again, and the plan of
+what was measured stays as a dashed line. What was moved, the months measured, the money and
+the grouping are kept in the browser's preferences, so the plan is still there after a sync
+or on the next visit.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping
 from typing import cast
 
 from nicegui import run, ui
@@ -39,7 +41,9 @@ from ynab_unlinked.web.components.plan_chart import (
 )
 from ynab_unlinked.web.state import state
 from ynab_unlinked.web.storage import user_storage
-from ynab_unlinked.web.views.plan import data
+from ynab_unlinked.web.views.plan import data, figures
+from ynab_unlinked.web.views.plan.editor import KnobFigures
+from ynab_unlinked.web.views.plan.figures import Unit
 
 _KEY = "yul.plan"
 """What the user set on the page, per browser: `window`, `money`, `grouping`, `returns` and
@@ -87,19 +91,36 @@ class PlanView:
         self.grouping = _pick(saved, "grouping", dict(data.GROUPINGS), "total")
         self.open = {key: saved.get(key) is True for key in _FOLDS}
         changes = saved.get("changes")
+        # Only sliders and switches the page has: one of an earlier plan is left behind
+        known = {knob.key for knob in data.KNOBS} | set(data.SWITCHES)
         self.changes: dict[str, object] = (
-            dict(cast(dict[str, object], changes)) if isinstance(changes, dict) else {}
+            {k: v for k, v in cast(dict[str, object], changes).items() if k in known}
+            if isinstance(changes, dict)
+            else {}
         )
         self.page: data.PlanPage | None = None
+        self.plan: data.Plan | None = None
+        """The plan on the page, as last drawn."""
         self.quiet = False
         """Sliders are being put back by the page, not moved by the user."""
         self.title: ui.label | None = None
         self.tiles: dict[str, _Tile] = {}
         self.sliders: dict[str, ui.slider] = {}
-        self.values: dict[str, ui.label] = {}
+        self.figures: dict[str, KnobFigures] = {}
+        self.editing: tuple[str, Unit] | None = None
+        """The figure being typed, by slider and unit; one at a time. Kept across a sync."""
+        self.draft = ""
+        """What is typed in it."""
+        self.opened = ""
+        """What it opened with: accepted as it is, nothing moves."""
+        self.hint = ""
+        """What is wrong with it, said as it is typed or when it is set."""
         self.hints: dict[str, ui.label] = {}
         self.resets: dict[str, ui.button] = {}
-        self.stays: ui.label | None = None
+        self.left: ui.label | None = None
+        """What investing and saving split, next to their title."""
+        self.goal_line: ui.label | None = None
+        self.pace: ui.label | None = None
         self.summaries: dict[str, ui.label] = {}
         self.switches: ui.element | None = None
         """Where the goal's switches are drawn."""
@@ -131,6 +152,17 @@ class PlanView:
         self.body.clear()
         with self.body:
             self._draw(page)
+        if self.editing is not None:
+            # A sync drew the page again while a figure was being typed: open it again,
+            # and say again what is wrong with it, since what it can be may have moved. A
+            # figure that can no longer be typed (nothing is left over) closes
+            key, unit = self.editing
+            shown = self.figures[key].shown.get(unit) if key in self.figures else None
+            if shown is not None and shown.editable:
+                self._edit(key, unit)
+                self.type_figure(self.draft)
+            else:
+                self.editing, self.draft, self.hint = None, "", ""
 
     # ---- what the user sets ------------------------------------------------------------------
 
@@ -151,10 +183,15 @@ class PlanView:
 
     def move(self, key: str, value: float | None) -> None:
         """A slider was moved: the plan follows; back on what was measured, it is no change."""
-        if self.quiet or value is None or self.page is None or self.page.fit is None:
+        if not self.quiet and value is not None:
+            self._move(data.setting(key, value))
+
+    def _move(self, moves: Mapping[str, float]) -> None:
+        """Sliders were moved, by the knobs they are kept as."""
+        if self.page is None or self.page.fit is None:
             return
         start = data.measured(self.page.fit)
-        self._stand(data.with_changes(start, {**self.changes, key: value}), start)
+        self._stand(data.with_changes(start, {**self.changes, **moves}), start)
 
     def flip(self, key: str, on: bool) -> None:
         """One of the goal's switches was flipped."""
@@ -165,14 +202,83 @@ class PlanView:
         self._stand(data.with_changes(start, {**self.changes, key: on}), start)
 
     def back(self, key: str) -> None:
-        """One slider back to what was measured."""
+        """One slider back to what was measured; saving takes investing back with it."""
         if self.page is not None and self.page.fit is not None:
-            self.move(key, getattr(data.measured(self.page.fit), key))
+            kept = data.stored(key)
+            self._move({kept: getattr(data.measured(self.page.fit), kept)})
 
     def back_to_measured(self) -> None:
         if self.page is not None and self.page.fit is not None:
             start = data.measured(self.page.fit)
             self._stand(start, start)
+
+    def open_figure(self, key: str, unit: Unit) -> None:
+        """A figure next to a slider was clicked: a field for it, in place of the figures."""
+        plan, page = self.plan, self.page
+        if plan is None or page is None or page.fit is None:
+            return
+        figure = self.figures[key].shown.get(unit)
+        if figure is None or not figure.editable:
+            return
+        self.cancel_figure()
+        currency_format = state().require_formatter().currency_format
+        self.editing = (key, unit)
+        self.draft = self.opened = figures.draft(figure, currency_format)
+        self.hint = ""
+        self._edit(key, unit)
+
+    def _edit(self, key: str, unit: Unit) -> None:
+        self.resets[key].set_visibility(False)
+        self.figures[key].edit(
+            unit,
+            self.draft,
+            self.hint,
+            on_type=self.type_figure,
+            on_accept=self.accept_figure,
+            on_cancel=self.cancel_figure,
+        )
+
+    def type_figure(self, text: str) -> None:
+        """Something was typed in the field: say at once what no more typing can put right,
+        2,100.00€ invested when 2,000.00€ is all that is left over."""
+        page, plan = self.page, self.plan
+        self.draft = text
+        if self.editing is None or page is None or page.fit is None or plan is None:
+            return
+        key, unit = self.editing
+        formatter = state().require_formatter()
+        self.hint = figures.check(key, unit, text, plan, page.fit, formatter)
+        self.figures[key].say(self.hint)
+
+    def accept_figure(self) -> None:
+        """Move the slider to the figure typed, or say why it cannot go there."""
+        page, plan = self.page, self.plan
+        if self.editing is None or page is None or page.fit is None or plan is None:
+            return
+        key, unit = self.editing
+        if self.draft.strip() == self.opened:
+            # The figure as it reads is rounded: setting it would move the slider
+            self.cancel_figure()
+            return
+        formatter = state().require_formatter()
+        moves = figures.read(key, unit, self.draft, plan, page.fit, formatter)
+        if isinstance(moves, str):
+            self.hint = moves
+            self.figures[key].say(moves)
+            return
+        self.cancel_figure()
+        self._move(moves)
+
+    def cancel_figure(self) -> None:
+        """Close the field that is open, if any; the slider stays where it was."""
+        if self.editing is None:
+            return
+        key, _ = self.editing
+        self.editing, self.draft, self.hint = None, "", ""
+        if key in self.figures:
+            self.figures[key].close()
+            if self.plan is not None:
+                self.resets[key].set_visibility(data.is_moved(self.plan, key))
 
     def _stand(self, knobs: data.Knobs, start: data.Knobs) -> None:
         """Keep where the sliders stand and draw the plan."""
@@ -180,19 +286,11 @@ class PlanView:
         self._save()
         self.update()
 
-    def _place(self, found: Fit, plan: data.Plan) -> None:
-        """Put every slider where the plan has it. The assets' slider ends at all that is
-        saved, which moves with income and spending, and so does the mark of where it
-        started."""
+    def _place(self, plan: data.Plan) -> None:
+        """Put every slider where the plan has it: saving follows investing."""
         self.quiet = True
         try:
             for key, slider in self.sliders.items():
-                if key == "net_assets":
-                    top = data.ceiling(found, plan.knobs)
-                    knob = next(knob for knob in data.KNOBS if knob.key == key)
-                    slider.props["max"] = top
-                    slider.style(f"--mark:{data.mark(knob, plan.start.net_assets, top):.2f}")
-                    slider.update()
                 if slider.value != getattr(plan.knobs, key):
                     slider.set_value(getattr(plan.knobs, key))
         finally:
@@ -232,7 +330,7 @@ class PlanView:
             return
 
         with ui.element("div").classes("yul-nw-tiles yul-stagger"):
-            self.tiles = {key: _Tile(f"plan-{key}") for key in ("end", "saving", "goal", "free")}
+            self.tiles = {key: _Tile(f"plan-{key}") for key in ("end", "left_over", "goal", "free")}
 
         plan = data.build(page, found, self.changes)
         with ui.element("div").classes("yul-plan-grid"):
@@ -250,25 +348,25 @@ class PlanView:
                         ui.label(data.check_note(page.check, formatter)).classes(
                             "yul-faint yul-small yul-plan-check"
                         ).mark("plan-check")
-                self.goal_chart = self.goal_note = None
+                self.goal_chart = self.goal_note = self.pace = None
                 if page.goal is not None:
                     with glass_card().classes("yul-nwm-card").mark("plan-goal-card"):
                         with ui.element("div").classes("yul-row"):
                             ui.label(page.goal.name).classes("yul-nwm-title yul-grow")
                             self.goal_note = ui.label().classes("yul-faint yul-small yul-num")
                         self.goal_chart = chart({}, GOAL_HEIGHT).mark("plan-goal-chart")
+                        self.pace = ui.label().classes("yul-faint yul-small yul-plan-check")
+                        self.pace.mark("plan-goal-pace")
         self.update()
 
     def _knobs(self, page: data.PlanPage, found: Fit, plan: data.Plan) -> None:
         """The card of sliders, by what they change, and the months they were measured over."""
         skip: set[str] = set()
-        if page.goal is None:
-            skip.add("to_goal")
         if not page.position.savings and not found.assumptions.to_savings:
             skip.add("savings_return")
-        known = {knob.key: knob for knob in data.KNOBS}
-        self.sliders, self.values, self.hints, self.resets = {}, {}, {}, {}
+        self.sliders, self.figures, self.hints, self.resets = {}, {}, {}, {}
         self.summaries, self.switches, self.after_note = {}, None, None
+        self.left = self.goal_line = None
         with glass_card().classes("yul-plan-knobs").mark("plan-knobs"):
             with ui.element("div").classes("yul-row"):
                 ui.label("What if").classes("yul-nwm-title yul-grow")
@@ -281,7 +379,7 @@ class PlanView:
                 ).mark("plan-reset")
                 self.reset.props["title"] = "Every slider back to what was measured"
             for title, keys in data.SECTIONS:
-                shown = [known[key] for key in keys if key not in skip]
+                shown = [data.knob(key) for key in keys if key not in skip]
                 if not shown:
                     continue
                 if title == data.RETURNS:
@@ -289,16 +387,24 @@ class PlanView:
                         for knob in shown:
                             self._knob(knob, plan, found)
                     continue
-                ui.label(title).classes("yul-plan-section")
+                if "saving" in keys:
+                    # What the two split, so the card adds up: income less spending is
+                    # investing and saving
+                    with ui.element("div").classes("yul-plan-section yul-plan-split"):
+                        ui.label(title)
+                        self.left = ui.label().classes("yul-num").mark("plan-left")
+                else:
+                    ui.label(title).classes("yul-plan-section")
                 for knob in shown:
                     self._knob(knob, plan, found)
-                if "to_goal" in keys:
+                if "saving" in keys and page.goal is not None:
+                    self.goal_line = (
+                        ui.label().classes("yul-knob-h yul-plan-goal-line").mark("plan-goal-line")
+                    )
                     with self._fold("after", "Once reached", nested=True):
                         self.switches = ui.element("div").classes("yul-plan-switches")
                         self.after_note = ui.label().classes("yul-knob-h").mark("plan-after-note")
                     self._switches(plan.knobs)
-                if "net_assets" in keys:
-                    self.stays = ui.label().classes("yul-knob-h yul-plan-stays").mark("plan-stays")
             with ui.element("div").classes("yul-plan-measured"):
                 ui.label("Measured over").classes("yul-muted yul-small yul-grow")
                 pill_group(
@@ -363,9 +469,7 @@ class PlanView:
                 back.props["title"] = "Back to what was measured"
                 back.props["aria-label"] = f"{knob.label}: back to what was measured"
                 self.resets[knob.key] = back
-                self.values[knob.key] = (
-                    ui.label().classes("yul-knob-v yul-num").mark(f"plan-{knob.key}-value")
-                )
+                self.figures[knob.key] = KnobFigures(knob.key, knob.label, self.open_figure)
             slider = ui.slider(
                 min=knob.low, max=knob.high, step=knob.step, value=value, on_change=moved
             )
@@ -384,7 +488,7 @@ class PlanView:
         formatter = state().require_formatter()
         money = formatter.format_amount_milli
         found = page.fit
-        plan = data.build(page, found, self.changes)
+        plan = self.plan = data.build(page, found, self.changes)
         real = self.money == "today"
         years = data.years_text(plan.knobs.years)
 
@@ -397,25 +501,31 @@ class PlanView:
             money(round(data.worth(plan.plan, real)[-1])),
             data.end_hint(page, plan, real, formatter),
         )
-        self.tiles["saving"].show(
-            "Saved a month", money(round(plan.yours.saving)), data.saving_hint(plan)
+        self.tiles["left_over"].show(
+            "Left over a month", money(round(plan.yours.saving)), data.saving_hint(plan)
         )
         self.tiles["goal"].show(
             "Goal reached", data.goal_value(page, plan), data.goal_hint(page, plan, formatter)
         )
         self.tiles["free"].show("Financial independence", data.free_value(page, plan), FREE_HINT)
-        somewhere_else = data.moved(plan.knobs, plan.start)
-        for key, label in self.values.items():
-            label.set_text(data.knob_value(key, plan, formatter))
+        for key, shown in self.figures.items():
+            shown.show(figures.figures(key, plan, found, formatter))
             self.hints[key].set_text(data.knob_hint(key, page, found, plan, formatter))
-            self.resets[key].set_visibility(key in somewhere_else)
-        if self.stays is not None:
-            self.stays.set_text(data.stays_note(plan, formatter))
+            typing = self.editing is not None and self.editing[0] == key
+            self.resets[key].set_visibility(data.is_moved(plan, key) and not typing)
+        if self.left is not None:
+            self.left.set_text(data.left_note(plan, formatter))
+        if self.goal_line is not None:
+            self.goal_line.set_text(data.goal_line(page, plan, formatter))
+        if self.pace is not None:
+            text = data.pace_note(page, found, plan, formatter)
+            self.pace.set_text(text)
+            self.pace.set_visibility(bool(text))
         self.summaries["returns"].set_text(data.returns_summary(plan))
         if self.after_note is not None:
             self.summaries["after"].set_text(data.after_summary(plan))
             self.after_note.set_text(data.after_note(page, plan, formatter))
-        self._place(found, plan)
+        self._place(plan)
 
         palette = theme.palette()
         currency_format = config.budget.currency_format
