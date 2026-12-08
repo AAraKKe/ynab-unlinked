@@ -2,7 +2,8 @@
 
 Clicking a figure (or Enter on it) turns the figures into a field holding that one, with a
 check and a cross (DESIGN rule 5): Enter or the check moves the slider to what was typed,
-Escape or the cross leaves it where it was. What the figures mean and how a typed one is read
+Escape or the cross leaves it where it was. What is wrong with what is typed shows under it,
+and the check is off until it is put right. What the figures mean and how a typed one is read
 is `figures`; the view says which one is open, one at a time.
 """
 
@@ -28,6 +29,7 @@ class KnobFigures:
         self.labels: dict[Unit, ui.label] = {}
         self.seps: dict[Unit, ui.label] = {}
         self.hint: ui.label | None = None
+        self.accept: ui.button | None = None
         self.box = ui.element("span").classes("yul-knob-v yul-num").mark(f"plan-{key}-value")
         with self.box:
             for index, unit in enumerate(units(key)):
@@ -82,10 +84,10 @@ class KnobFigures:
             select_on_focus(field)
             field.on("keydown.enter", on_accept)
             field.on("keydown.escape", on_cancel)
-            accept = button(icon_name="check", kind="primary", small=True, on_click=on_accept).mark(
-                f"plan-{self.key}-accept"
-            )
-            accept.props["title"] = f"Set {self.label.lower()}"
+            self.accept = button(
+                icon_name="check", kind="primary", small=True, on_click=on_accept
+            ).mark(f"plan-{self.key}-accept")
+            self.accept.props["title"] = f"Set {self.label.lower()}"
             cancel = button(icon_name="x", kind="ghost", small=True, on_click=on_cancel).mark(
                 f"plan-{self.key}-cancel"
             )
@@ -96,15 +98,17 @@ class KnobFigures:
         self.editor.set_visibility(True)
 
     def say(self, hint: str) -> None:
-        """Say why what was typed cannot be set, or nothing."""
+        """Say why what was typed cannot be set, or nothing; the check is off meanwhile."""
         if self.hint is not None:
             self.hint.set_text(hint)
             self.hint.set_visibility(bool(hint))
+        if self.accept is not None:
+            self.accept.set_enabled(not hint)
 
     def close(self) -> None:
         self.editor.clear()
         self.editor.set_visibility(False)
-        self.hint = None
+        self.hint = self.accept = None
         self.box.set_visibility(True)
 
 

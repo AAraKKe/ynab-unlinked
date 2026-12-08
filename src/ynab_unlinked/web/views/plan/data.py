@@ -60,10 +60,10 @@ MONEY_NOTE = (
 )
 HOW_TITLE = "How the plan is worked out"
 HOW_NOTE = (
-    "Every month ahead earns and spends what a month did over the months measured. Of what "
-    "is saved, what ended up in assets goes there: what you put into them less what you took "
-    "out. The rest stays in the budget: it goes to savings and cash, and the goal takes its "
-    "share of it.",
+    "Every month ahead earns and spends what a month did over the months measured. What is "
+    "left over is split in two, as it was over those months until you move it: investing "
+    "goes to assets, saving stays in savings and cash. The goal fills from what you save "
+    "until it holds its target.",
     "Assets grow at the return they had over the months measured when those cover three "
     "years, at 5% a year otherwise. The shaded range is the same plan with assets returning "
     "two points more or less a year.",
@@ -86,17 +86,18 @@ class Knob:
 KNOBS: tuple[Knob, ...] = (
     Knob("income", "Income", -50, 50, 1),
     Knob("spending", "Spending", -50, 50, 1),
-    Knob("net_assets", "Ends up in assets", -50, 100, 0.1),
-    Knob("to_goal", "Goes to the goal", 0, 100, 1),
+    Knob("investing", "Investing", 0, 100, 1),
     Knob("assets_return", "Assets return", -5, 15, 0.1),
     Knob("savings_return", "Savings interest", 0, 8, 0.1),
     Knob("inflation", "Inflation", 0, 8, 0.1),
     Knob("years", "Years ahead", 1, 40, 1),
 )
+SAVING = Knob("saving", "Saving", 0, 100, 1)
+"""What investing leaves of what is left over: a slider of its own, so either can be set,
+kept as investing's."""
 SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Each month", ("income", "spending")),
-    ("Assets", ("net_assets",)),
-    ("The goal", ("to_goal",)),
+    ("Left over", ("investing", "saving")),
     ("How far", ("years",)),
     ("Returns", ("assets_return", "savings_return", "inflation")),
 )
@@ -104,7 +105,7 @@ RETURNS = "Returns"
 """The section that only shows when opened: figures set once, if ever."""
 SWITCHES = {
     "goal_spent": "Its money is spent",
-    "goal_to_assets": "Its share goes to assets",
+    "goal_to_assets": "What you save is invested",
 }
 """What the plan does once the goal is reached, each off until the user says so: nothing in
 a budget tells what a goal is for."""
@@ -118,9 +119,8 @@ class Knobs:
 
     income: float = 0
     spending: float = 0
-    net_assets: float = 0
-    """What ends up in assets, as a share of what comes in; negative when they give back."""
-    to_goal: float = 0
+    investing: float = 0
+    """The share of what is left over that goes to assets."""
     assets_return: float = 0
     savings_return: float = 0
     inflation: float = 2
@@ -128,10 +128,29 @@ class Knobs:
     goal_spent: bool = False
     goal_to_assets: bool = False
 
+    @property
+    def saving(self) -> float:
+        """The share of what is left over that stays in savings and cash: the rest."""
+        return 100 - self.investing
+
     def changed(self, other: Knobs) -> bool:
         """Whether the plan is another one than `other`'s: inflation and how far it looks
         are how a plan is read, not what it is."""
         return replace(self, inflation=other.inflation, years=other.years) != other
+
+
+def knob(key: str) -> Knob:
+    return SAVING if key == SAVING.key else next(knob for knob in KNOBS if knob.key == key)
+
+
+def stored(key: str) -> str:
+    """The knob a slider is kept as: saving is kept as investing."""
+    return "investing" if key == SAVING.key else key
+
+
+def setting(key: str, value: float) -> dict[str, float]:
+    """The knob to keep for the slider `key` at `value`."""
+    return {"investing": 100 - value} if key == SAVING.key else {key: value}
 
 
 def _in_range(knob: Knob, value: float) -> float:
@@ -141,26 +160,9 @@ def _in_range(knob: Knob, value: float) -> float:
     return min(max(value, knob.low), knob.high)
 
 
-def mark(knob: Knob, value: float, high: float | None = None) -> float:
-    """Where `value` sits along the knob's slider, from 0 to 100. `high`: where the slider
-    ends when that is not the knob's own end."""
-    high = knob.high if high is None else high
-    if high <= knob.low:
-        return 0
-    return (min(max(value, knob.low), high) - knob.low) / (high - knob.low) * 100
-
-
-def ceiling(found: Fit, knobs: Knobs) -> float:
-    """The most that can end up in assets, as a share of what comes in: all that is saved,
-    with income and spending where their sliders stand. The assets' slider ends there."""
-    base = found.assumptions
-    income = base.income * (1 + knobs.income / 100)
-    saving = income - base.spending * (1 + knobs.spending / 100)
-    return max(saving, 0) / income * 100 if income > 0 else 0
-
-
-def _under_ceiling(found: Fit, knobs: Knobs) -> Knobs:
-    return replace(knobs, net_assets=min(knobs.net_assets, ceiling(found, knobs)))
+def mark(knob: Knob, value: float) -> float:
+    """Where `value` sits along the knob's slider, from 0 to 100."""
+    return (min(max(value, knob.low), knob.high) - knob.low) / (knob.high - knob.low) * 100
 
 
 def measured(found: Fit) -> Knobs:
@@ -174,19 +176,20 @@ def measured(found: Fit) -> Knobs:
     raw: dict[str, float] = {
         "income": start.income,
         "spending": start.spending,
-        "net_assets": (base.to_assets - (base.from_assets / base.income if base.income else 0))
-        * 100,
-        "to_goal": base.to_goal * 100,
+        # What was put into assets less what was taken out, of what was left over
+        "investing": (base.into_assets - base.from_assets) / base.saving * 100
+        if base.saving > 0
+        else 0,
         "assets_return": base.assets_return * 100,
         "savings_return": base.savings_return * 100,
         "inflation": base.inflation * 100,
         "years": start.years,
     }
-    knobs = replace(
+    # More went into assets than was left over when savings were moved there, less when
+    # they gave money back: the slider stops at its ends
+    return replace(
         start, **{knob.key: min(max(raw[knob.key], knob.low), knob.high) for knob in KNOBS}
     )
-    # More went into assets than was saved when savings were moved there: not every month
-    return _under_ceiling(found, knobs)
 
 
 def with_changes(start: Knobs, changes: Mapping[str, object]) -> Knobs:
@@ -217,21 +220,28 @@ def moved(knobs: Knobs, start: Knobs) -> dict[str, float | bool]:
     }
 
 
+def is_moved(plan: Plan, key: str) -> bool:
+    """Whether the slider `key` stands somewhere else than where it started."""
+    return getattr(plan.knobs, key) != getattr(plan.start, key)
+
+
 def assumptions(found: Fit, knobs: Knobs) -> Assumptions:
     """What a month looks like with the sliders at `knobs`.
 
-    What stays in the budget is split between savings and cash as it was measured. The
-    goal's share is of what stays, so any share of it fits whatever the assets take.
+    Investing is a share of what is left over, put into assets; what is saved is split
+    between savings and cash as it was measured, and the goal fills from all of it. When
+    nothing is left over nothing is invested, and what is missing comes out of cash.
     """
     base = found.assumptions
     income = base.income * (1 + knobs.income / 100)
+    spending = base.spending * (1 + knobs.spending / 100)
+    left = max(income - spending, 0)
     return Assumptions(
         income=income,
-        spending=base.spending * (1 + knobs.spending / 100),
-        to_assets=max(knobs.net_assets, 0) / 100,
-        from_assets=max(-knobs.net_assets, 0) / 100 * income,
+        spending=spending,
+        to_assets=knobs.investing / 100 * left / income if income > 0 else 0,
         to_savings=base.to_savings,
-        to_goal=knobs.to_goal / 100,
+        to_goal=1,
         assets_return=knobs.assets_return / 100,
         savings_return=knobs.savings_return / 100,
         inflation=knobs.inflation / 100,
@@ -362,7 +372,8 @@ class _Budget:
         if found.months < CHECK_MIN_MONTHS:
             return None
         then, now = self.worth([since, until])
-        said = project(Position(*then), found.assumptions, CHECK_MONTHS)
+        # The plan as the page draws it from those months, not the months as measured
+        said = project(Position(*then), assumptions(found, measured(found)), CHECK_MONTHS)
         return Check(since, until, said.end.total, sum(now))
 
 
@@ -429,7 +440,7 @@ class Plan:
 def build(page: PlanPage, found: Fit, changes: Mapping[str, object]) -> Plan:
     """The plan with the sliders the user moved (`changes`); the rest as measured."""
     start = measured(found)
-    knobs = _under_ceiling(found, with_changes(start, changes))
+    knobs = with_changes(start, changes)
     yours = assumptions(found, knobs)
     usual = assumptions(found, replace(start, inflation=knobs.inflation, years=knobs.years))
     months = round(knobs.years) * 12
@@ -593,18 +604,16 @@ def knob_hint(key: str, page: PlanPage, found: Fit, plan: Plan, formatter: Forma
             return f"measured {money(round(base.income))} a month"
         case "spending":
             return f"measured {money(round(base.spending))} a month"
-        case "net_assets":
-            measured = f"measured {money(round(found.put_in))}"
+        case "investing":
             if found.taken_out:
-                measured += f" in, {money(round(found.taken_out))} out"
-            if plan.yours.from_assets:
-                return f"assets give back · {measured} a month"
-            return f"of what you save · {measured} a month"
-        case "to_goal":
-            left = f"of the {money(round(max(plan.yours.stays, 0)))} left in the budget"
-            if found.goal_pace is None:
-                return f"{left} · not measured yet: its past months come with the next sync"
-            return f"{left} · measured {money(round(found.goal_pace))} a month"
+                return (
+                    f"measured {money(round(found.put_in))} in, "
+                    f"{money(round(found.taken_out))} out of assets a month"
+                )
+            return f"measured {money(round(found.put_in))} into assets a month"
+        case "saving":
+            kept = max(base.saving, 0) * plan.start.saving / 100
+            return f"measured {money(round(kept))} a month"
         case "assets_return":
             if found.trusts_return:
                 return f"measured over the last {_span(found.months / 12)}"
@@ -619,20 +628,45 @@ def knob_hint(key: str, page: PlanPage, found: Fit, plan: Plan, formatter: Forma
             return f"until {date_after(page.today, round(plan.knobs.years) * 12):%b %Y}"
 
 
-def stays_note(plan: Plan, formatter: Formatter) -> str:
-    """Under the assets' slider: what is saved, less what ends up in assets, is what the
-    budget keeps a month, the amount the goal's share is of."""
-    yours = plan.yours
+def left_note(plan: Plan, formatter: Formatter) -> str:
+    """Next to the title of investing and saving: what they split."""
+    left = plan.yours.saving
+    text = f"{formatter.format_amount_milli(round(left))} a month"
+    return f"{text}, made up from cash" if round(left) < 0 else text
+
+
+def goal_line(page: PlanPage, plan: Plan, formatter: Formatter) -> str:
+    """Under saving: when the goal holds its target if all that is saved goes to it."""
+    goal = page.goal
+    if goal is None:
+        return ""
     money = formatter.format_amount_milli
-    if yours.from_assets:
-        assets = f"+ {money(round(yours.from_assets))} out of assets"
-    else:
-        assets = f"− {money(round(yours.into_assets))} into assets"
-    left = (
-        f"Left in the budget: {money(round(yours.saving))} saved {assets} "
-        f"= {money(round(yours.stays))} a month"
-    )
-    return f"{left}, made up from cash" if round(yours.stays) < 0 else left
+    target = money(goal.target)
+    reached = when(page, plan.plan.goal_month)
+    if reached == "now":
+        return f"{goal.name} holds its {target}"
+    if round(plan.yours.stays) <= 0:
+        return f"Nothing is saved: {goal.name} stays at {money(goal.balance)}"
+    if reached is None:
+        return f"{goal.name} does not get to {target} in {years_text(plan.knobs.years)}"
+    return f"{goal.name} gets to {target} in {reached} if all you save goes to it"
+
+
+def pace_note(page: PlanPage, found: Fit, plan: Plan, formatter: Formatter) -> str:
+    """Under the goal's chart: when it gets there at the pace it grew, since not all that
+    is saved goes to it."""
+    goal, pace = page.goal, found.goal_pace
+    if goal is None or goal.balance >= goal.target:
+        return ""
+    if pace is None:
+        return "How fast it grew comes with the next sync"
+    if pace <= 0:
+        return "It did not grow over the months measured"
+    months = math.ceil((goal.target - goal.balance) / pace)
+    grew = f"It grew by {formatter.format_amount_milli(round(pace))} a month"
+    if months > round(plan.knobs.years) * 12:
+        return f"{grew}: at that pace, not in {years_text(plan.knobs.years)}"
+    return f"{grew}: at that pace, {when(page, months)}"
 
 
 def after_summary(plan: Plan) -> str:
@@ -640,7 +674,7 @@ def after_summary(plan: Plan) -> str:
     knobs = plan.knobs
     parts = [
         *(["spent"] if knobs.goal_spent else []),
-        *(["share to assets"] if knobs.goal_to_assets else []),
+        *(["then invested"] if knobs.goal_to_assets else []),
     ]
     return " · ".join(parts) or "nothing changes"
 
@@ -661,10 +695,10 @@ def after_note(page: PlanPage, plan: Plan, formatter: Formatter) -> str:
     if knobs.goal_spent and knobs.goal_to_assets:
         return f"{moment}: {spent}, and {invested}."
     if knobs.goal_spent:
-        return f"{moment}: {spent}. Its share stays in savings and cash."
+        return f"{moment}: {spent}. What you save stays in savings and cash."
     if knobs.goal_to_assets:
         return f"{moment}: {invested}. Its money stays where it is."
-    return "Its money stays where it is, and its share stays in savings and cash."
+    return "Its money stays where it is, and what you save stays in savings and cash."
 
 
 def check_note(check: Check, formatter: Formatter) -> str:

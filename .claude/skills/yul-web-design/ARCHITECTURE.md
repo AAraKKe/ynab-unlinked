@@ -1153,32 +1153,41 @@ web/
       view.py          CashFlowView and the view
     plan/              /plan        tiles, the sliders, net worth ahead, the goal
       data.py          WINDOWS, CHECK_MONTHS, CHECK_MIN_MONTHS, KNOBS (Knob: key, label,
-                       low, high, step), SECTIONS, RETURNS, SWITCHES (key -> label: what
-                       comes after the goal), Knobs, mark(knob, value, high=None),
-                       ceiling(fit, knobs) (all that is saved, as a share of income:
-                       where the assets' slider ends), measured(fit),
+                       low, high, step; investing is a share of what is left over), SAVING
+                       (its own slider, kept as investing: Knobs.saving = 100 − investing),
+                       knob(key), stored(key), setting(key, value) (the knob a slider is
+                       kept as), is_moved(plan, key), SECTIONS, RETURNS, SWITCHES (key ->
+                       label: what comes after the goal), Knobs, mark(knob, value),
+                       measured(fit) (investing: put in less taken out over what was left
+                       over, 0 to 100),
                        with_changes(start, changes) (inside each range, not on its steps: a
-                       typed figure is kept as it reads), moved, assumptions(fit, knobs), Check
+                       typed figure is kept as it reads), moved, assumptions(fit, knobs) (to_assets from investing, to_goal 1:
+                       the goal fills from all that is saved), Check
                        (since, until, said, was, off), PlanPage, Past, window_months, load,
                        Plan, build(page, fit, changes), worth, Timeline (behind, ahead,
                        until), timeline, by_type, goal_so_far, goal_ahead, goal_months, and
                        the words (knob_hint, end_hint, saving_hint, goal_value,
-                       goal_hint, free_value, stays_note, return_note, returns_summary,
+                       goal_hint, free_value, left_note, goal_line, pace_note,
+                       return_note, returns_summary,
                        after_summary, after_note,
                        check_note, measured_note)
       figures.py       pure: the figures next to each slider and reading a typed one: Unit
                        (money, percent, years), UNITS, units(key), Figure (unit, text, scale,
                        offset: figure = scale × value + offset; editable), figures(key, plan,
-                       fit, formatter), draft(figure, value, currency_format),
-                       read(key, unit, text, plan, fit, formatter) -> the slider's value, or
-                       what to say ("Not a number", "Between … and …"): a trailing % reads the
-                       percentage, the slider's ends and the assets' ceiling hold
+                       fit, formatter),
+                       draft(figure, value, currency_format),
+                       read(key, unit, text, plan, fit, formatter) -> the knob to keep by key
+                       ({key: value}; saving gives {"investing": 100 − value}), or what to say
+                       ("Not a number", "Between … and …"): a trailing % reads the
+                       percentage, the slider's ends hold; check(...) -> what read says that no more
+                       typing can put right, "" otherwise: said as the field is typed
       editor.py        KnobFigures(key, label, on_open): a slider's figures as buttons
                        (markers plan-<key>-value, plan-<key>-<unit>) and its inline field
                        (plan-<key>-input, -accept, -cancel, -hint)
       view.py          PlanView (render reads the store; update() puts another plan on the
-                       page that is there; open_figure / accept_figure / cancel_figure, one
-                       figure typed at a time, kept across a sync) and the view
+                       page that is there; open_figure / type_figure (checks as it is typed)
+                       / accept_figure / cancel_figure, one figure typed at a time, kept
+                       across a sync) and the view
     spending/          /spending    tiles, by group, steady or swingy, categories
       data.py          DEFAULT_RANGE, SHOWN, WORDS (Word: text, pill kind, hint), ORDER,
                        UNRATED, load, word, spark, share, matches, filtered, MixPart,
@@ -1628,11 +1637,12 @@ Sidebar: `nav-group-finances` above `nav-networth`, `nav-cashflow`, `nav-spendin
 #### Plan
 
 `plan-title`, `plan-info`, `money-{today|future}`, `money-info`; tiles `plan-end`,
-`plan-saving`, `plan-goal`, `plan-free`; `plan-knobs`, `plan-reset` ("Reset all", hidden until
+`plan-left_over`, `plan-goal`, `plan-free`; `plan-knobs`, `plan-reset` ("Reset all", hidden until
 a slider is moved), `knob-{key}` (the row), `plan-{key}` (its `ui.slider`, with `--mark` in
 its style: where it started, 0 to 100), `plan-{key}-value`, `plan-{key}-reset` (hidden while
-the slider is where it started), with key one of `income`, `spending`, `net_assets`,
-`to_goal` (only with a goal), `assets_return`, `plan-stays` (the sum under the assets' slider),
+the slider is where it started), with key one of `income`, `spending`, `investing`,
+`saving`, `assets_return`, `plan-left` (what investing and saving split, next to their
+title), `plan-goal-line` (when the goal fills, under saving, only with a goal),
 `plan-returns` (the heading that opens the returns, `aria-expanded`), `plan-returns-summary`,
 `plan-returns-body`, `plan-assets_return-info` and its `-note`, `plan-after` (the heading
 that opens what comes after the goal, only with a goal), `plan-after-summary`,
@@ -1640,7 +1650,8 @@ that opens what comes after the goal, only with a goal), `plan-after-summary`,
 `plan-after-note`,
 `savings_return` (only with savings), `inflation`, `years`; `window-{6M|1Y|3Y|All}`,
 `plan-months`; `grouping-{total|type}`, `plan-chart`, `plan-check` (only when the budget goes
-back far enough); `plan-goal-card`, `plan-goal-chart` (only with a goal); `plan-empty`.
+back far enough); `plan-goal-card`, `plan-goal-chart`, `plan-goal-pace` (only with a goal,
+the pace hidden once it is reached); `plan-empty`.
 
 What the user set is kept per browser under `yul.plan` (`window`, `money`, `grouping`,
 `returns` and `after`: whether those groups are open, `changes`: only the sliders moved
