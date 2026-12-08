@@ -49,8 +49,8 @@ class KnobFigures:
             figure = self.shown[unit]
             label.set_text(figure.text)
             label.set_visibility(bool(figure.text))
-            # One that does not move with the slider (the goal's amount when nothing stays
-            # in the budget) is read, not typed
+            # One that does not move with the slider (investing's amount when nothing is
+            # left over) is read, not typed
             set_class(label, "fixed", not figure.editable)
             label.props["tabindex"] = "0" if figure.editable else "-1"
             label.props["aria-label"] = f"{self.label} {figure.text}, {FIGURE_TITLE.lower()}"

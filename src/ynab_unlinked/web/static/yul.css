@@ -1420,7 +1420,7 @@ body.body--light .yul-imp-body { background: rgba(15, 23, 42, .03); }
 .q-btn.yul-btn.yul-knob-back { width: 22px; height: 22px; min-height: 0; border-radius: 6px; color: var(--text-3); }
 .q-btn.yul-btn.yul-knob-back svg { width: 13px; height: 13px; }
 .yul-plan-check { margin-top: 8px; line-height: 1.4; }
-/* The sum the goal's share is of: a little apart from the slider's own line, in text-2 */
+/* When the goal fills, under saving: a little apart from the slider's own line, in text-2 */
 .yul-plan-goal-line { margin: 8px 0 0; color: var(--text-2); }
 .yul-slider .q-slider__thumb { color: var(--accent-solid); }
 .yul-slider .q-slider__focus-ring { color: var(--accent-solid); }

@@ -153,12 +153,16 @@ class PlanView:
         with self.body:
             self._draw(page)
         if self.editing is not None:
-            # A sync drew the page again while a figure was being typed: open it again
+            # A sync drew the page again while a figure was being typed: open it again,
+            # and say again what is wrong with it, since what it can be may have moved. A
+            # figure that can no longer be typed (nothing is left over) closes
             key, unit = self.editing
-            if key in self.figures:
+            shown = self.figures[key].shown.get(unit) if key in self.figures else None
+            if shown is not None and shown.editable:
                 self._edit(key, unit)
+                self.type_figure(self.draft)
             else:
-                self.editing = None
+                self.editing, self.draft, self.hint = None, "", ""
 
     # ---- what the user sets ------------------------------------------------------------------
 
@@ -219,7 +223,7 @@ class PlanView:
         self.cancel_figure()
         currency_format = state().require_formatter().currency_format
         self.editing = (key, unit)
-        self.draft = self.opened = figures.draft(figure, getattr(plan.knobs, key), currency_format)
+        self.draft = self.opened = figures.draft(figure, currency_format)
         self.hint = ""
         self._edit(key, unit)
 
@@ -236,7 +240,7 @@ class PlanView:
 
     def type_figure(self, text: str) -> None:
         """Something was typed in the field: say at once what no more typing can put right,
-        the 2,100.00€ of a goal when 2,000.00€ is all that is saved."""
+        2,100.00€ invested when 2,000.00€ is all that is left over."""
         page, plan = self.page, self.plan
         self.draft = text
         if self.editing is None or page is None or page.fit is None or plan is None:

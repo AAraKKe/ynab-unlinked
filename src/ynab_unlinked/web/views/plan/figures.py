@@ -18,7 +18,15 @@ from ynab_unlinked.config.models.v2 import CurrencyFormat
 from ynab_unlinked.core.plan import Fit
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.web.amounts import plain_amount, read_amount
-from ynab_unlinked.web.views.plan.data import Plan, knob, percent, setting, stored, years_text
+from ynab_unlinked.web.views.plan.data import (
+    Plan,
+    knob,
+    percent,
+    setting,
+    split,
+    stored,
+    years_text,
+)
 
 Unit = Literal["money", "percent", "years"]
 
@@ -52,6 +60,8 @@ class Figure:
     """As it is shown; empty when the slider does not show it where it stands."""
     scale: float
     offset: float
+    amount: float = 0
+    """What it reads, as a number (milliunits for an amount): what its field starts with."""
 
     @property
     def editable(self) -> bool:
@@ -65,18 +75,21 @@ class Figure:
         return (figure - self.offset) / self.scale
 
 
-def _line(key: str, unit: Unit, plan: Plan, found: Fit) -> tuple[float, float] | None:
+def _line(
+    key: str, unit: Unit, plan: Plan, found: Fit, currency_format: CurrencyFormat
+) -> tuple[float, float] | None:
     """`(scale, offset)` of the figure in `unit` of the slider `key`; None when it has none.
 
     Income and spending are a change from what was measured; investing and saving are
-    shares of what is left over.
+    shares of what is left over, which has none to share when less than a cent is.
     """
     match key, unit:
         case (("income" | "spending"), "money"):
             base = getattr(found.assumptions, key)
             return base / 100, base
         case (("investing" | "saving"), "money"):
-            return max(plan.yours.saving, 0) / 100, 0
+            left, _, _ = split(plan, currency_format)
+            return max(left, 0) / 100, 0
         case "years", "years":
             return 1, 0
         case _, "percent" if key != "years":
@@ -89,9 +102,14 @@ def figures(key: str, plan: Plan, found: Fit, formatter: Formatter) -> list[Figu
     value = getattr(plan.knobs, key)
     shown: list[Figure] = []
     for unit in units(key):
-        line = _line(key, unit, plan, found)
+        line = _line(key, unit, plan, found, formatter.currency_format)
         scale, offset = line or (0, 0)
         figure = scale * value + offset
+        if unit == "money" and key in ("investing", "saving"):
+            # Each on the cent, saving what investing leaves: the two add up to what is
+            # left over as its title reads
+            _, investing, saving = split(plan, formatter.currency_format)
+            figure = investing if key == "investing" else saving
         match unit:
             case "money":
                 text = formatter.format_amount_milli(round(figure))
@@ -102,7 +120,7 @@ def figures(key: str, plan: Plan, found: Fit, formatter: Formatter) -> list[Figu
                 text = f"{value:+.0f}%".replace("-", "−") if round(value) else ""
             case _:
                 text = percent(figure, _digits(key))
-        shown.append(Figure(unit, text, scale, offset))
+        shown.append(Figure(unit, text, scale, offset, figure))
     return shown
 
 
@@ -112,12 +130,12 @@ def _digits(key: str) -> int:
     return 0 if key in ("income", "spending", "investing", "saving") else 1
 
 
-def draft(figure: Figure, value: float, currency_format: CurrencyFormat) -> str:
+def draft(figure: Figure, currency_format: CurrencyFormat) -> str:
     """What the field of a figure starts with: the figure without the currency."""
     if figure.unit == "money":
-        return plain_amount(round(figure.at(value)), currency_format)
+        return plain_amount(round(figure.amount), currency_format)
     if figure.unit == "years":
-        return str(round(value))
+        return str(round(figure.amount))
     return figure.text
 
 
@@ -172,7 +190,7 @@ def _read(
     percentage = text.endswith("%")
     if percentage:
         unit, text = "percent", text[:-1]
-    line = _line(key, unit, plan, found)
+    line = _line(key, unit, plan, found, formatter.currency_format)
     if line is None or line[0] == 0:
         return (NO_PERCENT, True) if percentage else (NOT_A_NUMBER, not _TYPING.fullmatch(text))
     if unit == "money":

@@ -1167,15 +1167,20 @@ web/
                        Plan, build(page, fit, changes), worth, Timeline (behind, ahead,
                        until), timeline, by_type, goal_so_far, goal_ahead, goal_months, and
                        the words (knob_hint, end_hint, saving_hint, goal_value,
-                       goal_hint, free_value, left_note, goal_line, pace_note,
+                       goal_hint (at the soonest), free_value, left_note, goal_line,
+                       pace_note (the goal's pace and YNAB's date against it), on_cents,
+                       split(plan, currency_format) (left over, invested, saved on the cent:
+                       the two add up to the first), said(position, fit) (what the check's
+                       plan says),
                        return_note, returns_summary,
                        after_summary, after_note,
                        check_note, measured_note)
       figures.py       pure: the figures next to each slider and reading a typed one: Unit
                        (money, percent, years), UNITS, units(key), Figure (unit, text, scale,
-                       offset: figure = scale × value + offset; editable), figures(key, plan,
+                       offset: figure = scale × value + offset; amount: as it reads;
+                       editable), figures(key, plan,
                        fit, formatter),
-                       draft(figure, value, currency_format),
+                       draft(figure, currency_format),
                        read(key, unit, text, plan, fit, formatter) -> the knob to keep by key
                        ({key: value}; saving gives {"investing": 100 − value}), or what to say
                        ("Not a number", "Between … and …"): a trailing % reads the
@@ -1659,10 +1664,10 @@ and the switches flipped, by key), so
 a slider left alone follows what the months
 measure the next time. A slider move calls `PlanView.update()`: the tiles, the words and
 the charts' options change in place, nothing is rebuilt. A slider starts exactly on what
-was measured (`measured` only keeps it inside the range) and snaps to its steps once it is
-moved (`with_changes`). The assets' slider ends at `ceiling()`: `PlanView._place` sets its
-`max` and its `--mark` on every update, since both move with income and spending, and
-`build` keeps the knob under it.
+was measured (`measured` only keeps it inside the range) and a typed figure is kept as it
+reads (`with_changes` keeps it inside the range, not on a step); a dragged slider moves by
+its steps. Saving is investing's other side: `PlanView._place` puts it at 100 − investing
+with `quiet` on, so placing it is not a move, and its `--mark` is set once, when drawn.
 
 The check (`PlanPage.check`) is the plan as `load` would have made it `CHECK_MONTHS` (12)
 ago, with the same window and nothing read after that day, projected to the end of the last

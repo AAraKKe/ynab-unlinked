@@ -466,7 +466,7 @@ one only when the months cover three years and 5% a year otherwise.
 - **Tiles**: Net worth in N years (under it "150,433.45€ today", or "+104,158.90€ against
   what was measured" once a slider is moved), Left over a month ("58% of what comes in"), Goal
   reached ("May 2028", "reached", "not in 10 years"; under it the goal and its target, and
-  "3 months late" or "2 months early" against the date of YNAB's target when it has one),
+  "at the soonest" with a month: all that is saved goes to it),
   Financial independence (the month 4% of net worth a year covers the spending).
 - **What if** (a card on the left, the first thing on a narrow window): the sliders in
   small caps groups, a hairline between them, in this order: Each month, Left over, How
@@ -543,8 +543,10 @@ one only when the months cover three years and 5% a year otherwise.
   that is reached stays at its target, and the chart looks no further than a year past that
   month. It is always shown as its category will read: the target is a fixed amount. Under
   the chart, faint, the pace it grew at over the months measured: "It grew by 350.00€ a
-  month: at that pace, Oct 2028" ("… not in 10 years"; "It did not grow over the months
-  measured"; nothing once it is reached).
+  month: at that pace, Oct 2028", then ", 3 months late", ", 2 months early" or ", on its
+  date" against the date of YNAB's target when it has one ("… not in 10 years"; "It did
+  not grow over the months measured"; "How fast it grows is not measured yet"; nothing
+  once it is reached).
 
 Moving a slider changes the tiles, the words and the charts in place; the lines follow the
 thumb (120ms). What was moved is still there after a sync and on the next visit, and a

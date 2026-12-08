@@ -31,7 +31,7 @@ from tests.helpers.ynab_api import YnabClientStub, month_response
 from tests.web.views.test_networth import texts
 from ynab_unlinked.config import LatestConfig
 from ynab_unlinked.config.models.v2 import CurrencyFormat
-from ynab_unlinked.core.plan import Assumptions, Fit, Goal, Position, Return
+from ynab_unlinked.core.plan import Assumptions, Fit, Goal, Position, Return, project
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import Store
 from ynab_unlinked.web import shell
@@ -980,39 +980,19 @@ def test_inflation_and_how_far_it_looks_do_not_make_another_plan():
     [
         (None, {}, "—", "add a balance target to a category in YNAB"),
         (Goal("Trip", 9_000_000, 9_000_000), {}, "reached", "Trip · 9,000.00€"),
-        # 400 a month for 2,000: five months, a little faster with prices rising
-        (Goal("Trip", 7_000_000, 9_000_000), {}, "Apr 2027", "Trip · 9,000.00€"),
-        (
-            Goal("Trip", 7_000_000, 9_000_000, dt.date(2027, 6, 1)),
-            {},
-            "Apr 2027",
-            "Trip · 9,000.00€ · 2 months early",
-        ),
+        # All of the 400 saved a month for 2,000: five months at the soonest, a little
+        # faster with prices rising. YNAB's date is weighed against its pace, in its card
         (
             Goal("Trip", 7_000_000, 9_000_000, dt.date(2027, 1, 31)),
             {},
             "Apr 2027",
-            "Trip · 9,000.00€ · 3 months late",
-        ),
-        (
-            Goal("Trip", 7_000_000, 9_000_000, dt.date(2027, 4, 30)),
-            {},
-            "Apr 2027",
-            "Trip · 9,000.00€ · on its date",
+            "Trip · 9,000.00€ · at the soonest",
         ),
         (Goal("Trip", 0, 900_000_000), {"years": 3}, "not in 3 years", "Trip · 900,000.00€"),
     ],
-    ids=[
-        "no goal",
-        "it holds its target",
-        "a target without a date",
-        "before its date",
-        "after its date",
-        "on its date",
-        "too far",
-    ],
+    ids=["no goal", "it holds its target", "at the soonest", "too far"],
 )
-def test_the_goals_tile_says_when_and_against_its_date(
+def test_the_goals_tile_says_when_at_the_soonest(
     goal: Goal | None, changes: dict[str, object], value: str, hint: str
 ):
     where = page(goal=goal)
@@ -1090,7 +1070,26 @@ def test_under_saving_the_goal_says_when_all_that_is_saved_fills_it(
             {"years": 3},
             "It grew by 400.00€ a month: at that pace, not in 3 years",
         ),
-        (Goal("Trip", 7_000_000, 9_000_000), None, {}, "How fast it grew comes with the next sync"),
+        # Against YNAB's date for its target, at that pace
+        (
+            Goal("Trip", 7_000_000, 9_000_000, dt.date(2027, 6, 1)),
+            400_000,
+            {},
+            "It grew by 400.00€ a month: at that pace, Apr 2027, 2 months early",
+        ),
+        (
+            Goal("Trip", 7_000_000, 9_000_000, dt.date(2027, 1, 31)),
+            400_000,
+            {},
+            "It grew by 400.00€ a month: at that pace, Apr 2027, 3 months late",
+        ),
+        (
+            Goal("Trip", 7_000_000, 9_000_000, dt.date(2027, 4, 30)),
+            400_000,
+            {},
+            "It grew by 400.00€ a month: at that pace, Apr 2027, on its date",
+        ),
+        (Goal("Trip", 7_000_000, 9_000_000), None, {}, "How fast it grows is not measured yet"),
         (Goal("Trip", 7_000_000, 9_000_000), 0, {}, "It did not grow over the months measured"),
         (
             Goal("Trip", 7_000_000, 9_000_000),
@@ -1099,7 +1098,19 @@ def test_under_saving_the_goal_says_when_all_that_is_saved_fills_it(
             "It did not grow over the months measured",
         ),
     ],
-    ids=["no goal", "reached", "five months", "rounded up", "too far", "not yet", "flat", "down"],
+    ids=[
+        "no goal",
+        "reached",
+        "five months",
+        "rounded up",
+        "too far",
+        "before its date",
+        "after its date",
+        "on its date",
+        "not yet",
+        "flat",
+        "down",
+    ],
 )
 def test_the_goals_card_says_when_it_gets_there_at_the_pace_it_grew(
     goal: Goal | None, pace: float | None, changes: dict[str, object], note: str
@@ -1108,6 +1119,47 @@ def test_the_goals_card_says_when_it_gets_there_at_the_pace_it_grew(
     where = page(fit, goal)
 
     assert plan.pace_note(where, fit, plan.build(where, fit, changes), FORMATTER) == note
+
+
+def test_the_check_is_the_plan_the_page_draws_not_the_months_as_measured():
+    # 300 a month came out of assets: the page plans none taken out, and so does the check
+    fit = found(to_assets=0, from_assets=300_000)
+    position = Position(10_000_000, 20_000_000, 30_000_000)
+    drawn = plan.assumptions(fit, plan.measured(fit))
+
+    said = plan.said(position, fit)
+
+    assert said == project(position, drawn, plan.CHECK_MONTHS).end.total
+    assert said != project(position, fit.assumptions, plan.CHECK_MONTHS).end.total
+
+
+def test_investing_and_saving_add_up_to_what_is_left_over_as_it_reads():
+    # 1,000.01 left over, half invested: 500.005 each would both read 500.01
+    fit = found(spending=2_999_990)
+    built = plan.build(page(fit), fit, {"investing": 50})
+
+    amounts = {
+        key: next(f for f in figures.figures(key, built, fit, FORMATTER) if f.unit == "money")
+        for key in ("investing", "saving")
+    }
+
+    assert plan.left_note(built, FORMATTER) == "1,000.01€ a month"
+    assert (amounts["investing"].text, amounts["saving"].text) == ("500.01€", "500.00€")
+    # Its field starts on the figure as it reads
+    assert figures.draft(amounts["saving"], FORMATTER.currency_format) == "500.00"
+
+
+def test_less_than_a_cent_left_over_is_nothing_to_split():
+    fit = found(spending=3_999_999.7)
+    built = plan.build(page(fit), fit, {})
+
+    money = next(
+        f for f in figures.figures("investing", built, fit, FORMATTER) if f.unit == "money"
+    )
+
+    assert built.start.investing == 0
+    assert plan.left_note(built, FORMATTER) == "0.00€ a month"
+    assert not money.editable
 
 
 def test_a_timeline_joins_what_was_with_what_is_planned():
