@@ -273,6 +273,7 @@ def test_create_adjustments_does_not_reach_ynab_with_nothing_to_adjust(
         pytest.param("1.2.3", None, id="invalid_multiple_decimals"),
         pytest.param("-+10", None, id="invalid_mixed_signs"),
         pytest.param("1+2-3", None, id="invalid_signs_between_digits"),
+        pytest.param("1" * 30, None, id="more_digits_than_a_decimal_holds"),
     ],
 )
 def test_parse_amount_to_milliunits(text: str, expected: int | None):

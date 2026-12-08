@@ -472,7 +472,9 @@ body[data-mac] .yul-kbd-palette::before { content: "⌘K"; }
 .q-btn.yul-btn.primary.icon { background: var(--accent-solid); color: var(--on-accent); box-shadow: 0 6px 16px -8px color-mix(in oklab, var(--accent-solid) 80%, transparent); }
 .q-btn.yul-btn.primary.icon:hover { color: var(--on-accent); filter: brightness(1.1); }
 .q-btn.yul-btn.primary.icon svg { stroke-width: 2.6; }
-.q-btn.yul-btn.disabled, .q-btn.yul-btn[disabled] { opacity: .45 !important; }
+/* Quasar's own !important rules sit in NiceGUI's last layer, and an !important in a layer
+   beats one outside any: this one goes in the first layer, whose !important beats them all */
+@layer theme { .q-btn.yul-btn.disabled, .q-btn.yul-btn[disabled] { opacity: .45 !important; } }
 .q-btn.yul-btn svg { width: 16px; height: 16px; }
 
 /* ---- form fields (outlined dense Quasar fields) ---- */
@@ -1354,6 +1356,9 @@ body.body--light .yul-imp-body { background: rgba(15, 23, 42, .03); }
   font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3);
 }
 .yul-plan-knobs > .yul-row + .yul-plan-section { border-top: 0; padding-top: 0; }
+/* A group's title with what it splits on the right: "LEFT OVER  2,619.73€ a month" */
+.yul-plan-split { display: flex; justify-content: space-between; gap: 10px; }
+.yul-plan-split > .yul-num { letter-spacing: 0; text-transform: none; }
 /* The folded group: its title, what it holds in a few words and a chevron, all one button */
 .yul-plan-fold {
   display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px;
@@ -1372,7 +1377,20 @@ body.body--light .yul-imp-body { background: rgba(15, 23, 42, .03); }
 /* As tall as the way back, so the row does not move when it shows */
 .yul-knob > .yul-row { min-height: 22px; }
 .yul-knob-l { font-size: 13px; color: var(--text-2); }
-.yul-knob-v { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.yul-knob-v { display: inline-flex; align-items: baseline; gap: 4px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* A figure next to a slider is a button that opens a field for it: a dotted underline says
+   it can be typed, the accent says so on hover and focus */
+.yul-knob-fig { cursor: text; border-bottom: 1px dotted var(--text-3); outline: none; border-radius: 2px; }
+.yul-knob-fig:hover, .yul-knob-fig:focus-visible { color: var(--accent-solid); border-bottom-color: var(--accent-solid); }
+.yul-knob-fig:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.yul-knob-fig.fixed { cursor: default; border-bottom-color: transparent; color: inherit; }
+.yul-knob-sep { color: var(--text-3); font-weight: 400; }
+.yul-knob-editor { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 6px; }
+.yul-knob-input { width: 112px; }
+.yul-knob-input .q-field__control { height: 30px; min-height: 30px; padding: 0 8px; }
+.yul-knob-input .q-field__native { font-size: 13px; padding: 0; font-variant-numeric: tabular-nums; }
+.yul-knob-input .q-field__control:before { border-color: var(--accent-solid); }
+.yul-knob-hint { flex-basis: 100%; font-size: 11.5px; text-align: right; }
 .yul-knob-h { font-size: 11.5px; color: var(--text-3); line-height: 1.35; margin-top: -3px; }
 .yul-plan-measured {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 16px 0 6px; padding-top: 12px;
@@ -1402,8 +1420,8 @@ body.body--light .yul-imp-body { background: rgba(15, 23, 42, .03); }
 .q-btn.yul-btn.yul-knob-back { width: 22px; height: 22px; min-height: 0; border-radius: 6px; color: var(--text-3); }
 .q-btn.yul-btn.yul-knob-back svg { width: 13px; height: 13px; }
 .yul-plan-check { margin-top: 8px; line-height: 1.4; }
-/* The sum the goal's share is of: a little apart from the slider's own line, in text-2 */
-.yul-plan-stays { margin: 8px 0 0; color: var(--text-2); }
+/* When the goal fills, under saving: a little apart from the slider's own line, in text-2 */
+.yul-plan-goal-line { margin: 8px 0 0; color: var(--text-2); }
 .yul-slider .q-slider__thumb { color: var(--accent-solid); }
 .yul-slider .q-slider__focus-ring { color: var(--accent-solid); }
 
