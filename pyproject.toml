@@ -34,7 +34,7 @@ dependencies = [
   "html-text==0.7.1",
   "pdfplumber==0.11.11",
   "pydantic==2.14.4",
-  "platformdirs==4.14.9",
+  "platformdirs==4.14.10",
   "pyexcel==0.7.6",
   "pyexcel-xls==0.7.1",
   "pyexcel-xlsx==0.6.1",
@@ -43,7 +43,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["nicegui==4.1.0"]
+web = ["nicegui==4.2.0"]
 
 [project.scripts]
 yul = "ynab_unlinked.main:main"
@@ -61,7 +61,7 @@ Privacy = "https://github.com/AAraKKe/ynab-unlinked/blob/main/PRIVACY.md"
 dev = [
   "ynab-unlinked[web]",
   "poethepoet==0.49.0",
-  "ruff==0.17.6",
+  "ruff==0.17.7",
   "pytest==9.2.0",
   "pytest-cov==7.1.0",
   "pytest-mock==3.17.0",
@@ -70,7 +70,7 @@ dev = [
   "freezegun==1.5.5",
   "towncrier==26.9.0",
   "httpx==0.29.0",
-  "ty==1.1.0",
+  "ty==1.4.0",
 ]
 
 [tool.poe.tasks]
