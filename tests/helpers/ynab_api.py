@@ -1,4 +1,5 @@
 import datetime as dt
+from collections.abc import Sequence
 from unittest.mock import MagicMock
 
 from ynab import (
@@ -11,10 +12,13 @@ from ynab import (
     MonthDetailResponseData,
     MonthSummariesResponse,
     MonthSummariesResponseData,
+    PatchTransactionsWrapper,
     PostTransactionsWrapper,
     SaveTransactionsResponse,
     SaveTransactionsResponseData,
     TransactionDetail,
+    TransactionsResponse,
+    TransactionsResponseData,
 )
 
 from tests.factories import TransactionDetailFactory
@@ -116,6 +120,33 @@ class YnabClientStub(Client):
             )
 
         self.api("transactions").create_transaction.side_effect = create
+
+    def update_silently(self, transactions: Sequence[TransactionDetail]) -> None:
+        """Answer updating `transactions` as YNAB does for a split adding up to zero.
+
+        The update applies and its answer says so, but no delta ever brings the transaction
+        again: from the first update on, listing the transactions brings nothing.
+        """
+        held = {t.id: t for t in transactions}
+        api = self.api("transactions")
+
+        def update(plan_id: str, data: PatchTransactionsWrapper) -> SaveTransactionsResponse:
+            for sent in data.transactions:
+                assert sent.id is not None
+                held[sent.id] = held[sent.id].model_copy(update={"cleared": sent.cleared})
+            api.get_transactions.return_value = TransactionsResponse(
+                data=TransactionsResponseData(transactions=[], server_knowledge=2)
+            )
+            ids = [sent.id for sent in data.transactions if sent.id is not None]
+            return SaveTransactionsResponse(
+                data=SaveTransactionsResponseData(
+                    transaction_ids=ids,
+                    transactions=[held[id_] for id_ in ids],
+                    server_knowledge=2,
+                )
+            )
+
+        api.update_transactions.side_effect = update
 
     def accounts(self) -> MagicMock:
         return self.registry.get("accounts")

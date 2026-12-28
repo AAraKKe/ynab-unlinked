@@ -263,10 +263,10 @@ class Store:
         return replace(result, ghosts_removed=ghosts)
 
     def save_transactions(self, budget_id: str, transactions: Sequence[TransactionDetail]) -> None:
-        """Keep the transactions YNAB just created, ahead of the sync that would bring them.
+        """Keep the transactions YNAB just created or changed, ahead of the sync.
 
-        An import matched in YNAB before that sync never reaches the copy otherwise: YNAB
-        hides it from then on. The server knowledge stays where it is, so the next sync
+        That sync may never bring them: YNAB hides an import matched before it, and leaves
+        some reconciled transactions out of every delta. The server knowledge stays where it is, so the next sync
         sends them again, with whatever changed meanwhile.
         """
         if not transactions:

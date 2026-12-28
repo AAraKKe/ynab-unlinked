@@ -241,11 +241,15 @@ def reconciliation_overview(
 
 def reconcile(
     client: Client, budget_id: str, transaction_ids: Sequence[str],
-    progress: Progress = NullProgress(),
+    store: Store | None, progress: Progress = NullProgress(),
 ) -> None
     # Client.update_transactions(budget_id, ids, RECONCILED) sends only {id, cleared}: an
     # account id read earlier could be stale and move the transaction back. YNAB is not
-    # called when there are no ids
+    # called when there are no ids.
+    # What YNAB answers goes to `store.save_transactions` at once: YNAB leaves some
+    # transactions it reconciled (a split adding up to zero) out of every later delta, so a
+    # sync alone would list them as left to reconcile for good. A store that fails only
+    # warns on `progress`. `store` has no default: None is for a copy that cannot be opened
 ```
 
 `cli/commands/reconcile.py` and the Textual app keep working on top of these. The two
@@ -635,7 +639,8 @@ class Store:
     def import_ids(self, budget_id: str, transaction_ids: Iterable[str]) -> dict[str, str]
         # id -> import id of those transactions, deleted and ghost rows included
     def save_transactions(self, budget_id: str, transactions: Sequence[TransactionDetail]) -> None
-        # what an import just created, ahead of the sync; the server knowledge does not move
+        # what an import just created or a reconcile changed, ahead of the sync; the server
+        # knowledge does not move
     def exclude(self, budget_id: str, row: ExcludedRow) -> None      # replaces the same key
     def include(self, budget_id: str, account_id: str, import_id: str) -> bool  # False: not there
     def excluded(self, budget_id: str, account_id: str | None = None) -> list[ExcludedRow]
