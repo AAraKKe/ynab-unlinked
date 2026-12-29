@@ -22,7 +22,7 @@ from ynab import (
     TransactionsResponseData,
 )
 
-from tests.factories import AccountFactory, TransactionDetailFactory
+from tests.factories import AccountFactory, SubTransactionFactory, TransactionDetailFactory
 from tests.helpers.ynab_api import YnabClientStub
 from ynab_unlinked.core.progress import Progress
 from ynab_unlinked.store import (
@@ -510,6 +510,59 @@ def test_a_failed_ghost_check_warns_and_keeps_the_sync(
     assert ids(store.unreconciled(BUDGET_ID)) == ["imported", "manual"]
     assert store.last_sync(BUDGET_ID) is not None
     progress.warn.assert_called_once()
+
+
+def zero_split(id: str, day: int, **kwargs) -> TransactionDetail:
+    return TransactionDetailFactory(
+        id=id,
+        var_date=dt.date(2025, 5, day),
+        amount=0,
+        subtransactions=[
+            SubTransactionFactory(id=f"{id}-in", transaction_id=id, amount=1000),
+            SubTransactionFactory(id=f"{id}-out", transaction_id=id, amount=-1000),
+        ],
+        **kwargs,
+    )
+
+
+def test_a_split_adding_up_to_zero_reconciled_in_ynab_is_reconciled_in_the_copy(
+    store: Store, client: Client, ynab_api: YnabClientStub
+):
+    """YNAB brings no delta for it, whoever changes it."""
+    ynab_api.update_silently([zero_split("vest", 2), zero_split("other", 1)])
+    ynab_api.api("accounts").get_accounts.return_value.data.accounts = []
+    store.sync(client, BUDGET_ID)
+    # In YNAB itself: yul is not told
+    client.update_transactions(BUDGET_ID, ["vest"], RECONCILED)
+
+    result = store.sync(client, BUDGET_ID)
+
+    assert ids(store.unreconciled(BUDGET_ID)) == ["other"]
+    assert (result.full, result.transactions_changed) == (False, 1)
+    # Asked for again, the one left did not change: it is no news
+    assert store.sync(client, BUDGET_ID).transactions_changed == 0
+    assert transactions_calls(ynab_api)[-1] == {
+        "plan_id": BUDGET_ID,
+        "since_date": dt.date(2025, 5, 1),
+    }
+
+
+@pytest.mark.parametrize(
+    "transaction",
+    [
+        pytest.param(zero_split("t1", 1, cleared=RECONCILED), id="reconciled-split"),
+        pytest.param(TransactionDetailFactory(id="t1", amount=0), id="zero-without-lines"),
+    ],
+)
+def test_a_transaction_the_deltas_bring_or_is_settled_makes_no_extra_request(
+    store: Store, client: Client, ynab_api: YnabClientStub, transaction: TransactionDetail
+):
+    serve(ynab_api, ([transaction], 10), ([], 11))
+    store.sync(client, BUDGET_ID)
+
+    store.sync(client, BUDGET_ID)
+
+    assert len(transactions_calls(ynab_api)) == 2
 
 
 def test_stale_knowledge_drops_the_budget_and_fetches_everything_again(

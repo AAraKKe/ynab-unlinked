@@ -266,8 +266,8 @@ class Store:
         """Keep the transactions YNAB just created or changed, ahead of the sync.
 
         That sync may never bring them: YNAB hides an import matched before it, and leaves
-        some reconciled transactions out of every delta. The server knowledge stays where it is, so the next sync
-        sends them again, with whatever changed meanwhile.
+        a change to a split adding up to zero out of every delta. The server knowledge stays
+        where it is, so the next sync sends the others again, with whatever changed meanwhile.
         """
         if not transactions:
             return
@@ -412,6 +412,12 @@ class Store:
             progress.start("Fetching the transactions changed since the last sync")
             transactions, new_knowledge = client.transactions_delta(budget_id, knowledge)
         progress.done(f"{len(transactions)} transactions received")
+        # A full fetch brings them all
+        zero_splits = (
+            []
+            if knowledge is None
+            else self._zero_splits_left(client, budget_id, {t.id for t in transactions})
+        )
 
         progress.start("Fetching accounts from YNAB")
         accounts = [account for account in client.accounts(budget_id) if not account.deleted]
@@ -436,6 +442,11 @@ class Store:
         progress.start("Saving to the local store")
         with self._connect() as conn:
             self._upsert_transactions(conn, budget_id, transactions)
+            # Asked for on every sync, changed or not: only the changed ones are news
+            before = self._rows(conn, budget_id, zero_splits)
+            self._upsert_transactions(conn, budget_id, zero_splits)
+            after = self._rows(conn, budget_id, zero_splits)
+            changed = {t.id for t in zero_splits if before[t.id] != after[t.id]}
             if knowledge is None:
                 self._tombstone_missing(conn, budget_id, {t.id for t in transactions})
             self._replace_accounts(conn, budget_id, accounts)
@@ -455,12 +466,54 @@ class Store:
 
         result = SyncResult(
             full=knowledge is None,
-            transactions_changed=len(transactions),
+            transactions_changed=len(transactions) + len(changed),
             accounts=len(accounts),
             server_knowledge=new_knowledge,
             categories=categories,
         )
-        return result, {t.id for t in transactions}
+        return result, {t.id for t in transactions} | changed
+
+    def _zero_splits_left(
+        self, client: Client, budget_id: str, received: set[str]
+    ) -> list[TransactionDetail]:
+        """The splits adding up to zero the copy has as not reconciled, as YNAB has them now.
+
+        YNAB leaves every change to such a split out of the deltas, only its delete comes: one
+        reconciled in YNAB would be listed as left to reconcile for good. One request for all
+        of them, none when there are none. A reconciled one is not asked for: it is settled,
+        and asking since the oldest would bring most of the budget on every sync.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, date FROM transactions t WHERE budget_id = ? AND deleted = 0 "
+                "AND amount = 0 AND cleared != ? AND EXISTS ("
+                "  SELECT 1 FROM subtransactions s WHERE s.budget_id = t.budget_id"
+                "  AND s.transaction_id = t.id AND s.deleted = 0)",
+                (budget_id, TransactionClearedStatus.RECONCILED.value),
+            ).fetchall()
+        left = {row["id"]: row["date"] for row in rows if row["id"] not in received}
+        if not left:
+            return []
+        since = dt.date.fromisoformat(min(left.values()))
+        return [t for t in client.transactions(budget_id, since_date=since) if t.id in left]
+
+    @staticmethod
+    def _rows(
+        conn: sqlite3.Connection, budget_id: str, transactions: Sequence[TransactionDetail]
+    ) -> dict[str, list[tuple[Any, ...]]]:
+        """What the copy holds of each transaction, its lines included, to compare."""
+        return {
+            t.id: [
+                tuple(row)
+                for query in (
+                    "SELECT * FROM transactions WHERE budget_id = ? AND id = ?",
+                    "SELECT * FROM subtransactions WHERE budget_id = ? AND transaction_id = ? "
+                    "ORDER BY id",
+                )
+                for row in conn.execute(query, (budget_id, t.id))
+            ]
+            for t in transactions
+        }
 
     def _server_knowledge(self, budget_id: str) -> int | None:
         with self._connect() as conn:

@@ -157,7 +157,8 @@ a regression being pinned, a workaround. Test names carry the intent; keep them 
   one file or imports twice: the bare mock takes anything. It does not change what YNAB
   lists: a second import in a test sets the listing to what the first one created.
   `ynab_api.update_silently(transactions)` makes updating them answer as YNAB does for a
-  split adding up to zero: the answer holds the change and no later sync brings it.
+  split adding up to zero: the answer and a listing since a date hold the
+  change, and no later delta brings it.
   `load_entity` registers a stub
   entity as `yul load test`; `today` freezes time to 2025-05-15.
 - `tests/factories.py` builds domain and SDK objects: `TransactionFactory`,

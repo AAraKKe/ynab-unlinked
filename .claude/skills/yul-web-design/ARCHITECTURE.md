@@ -246,9 +246,8 @@ def reconcile(
     # Client.update_transactions(budget_id, ids, RECONCILED) sends only {id, cleared}: an
     # account id read earlier could be stale and move the transaction back. YNAB is not
     # called when there are no ids.
-    # What YNAB answers goes to `store.save_transactions` at once: YNAB leaves some
-    # transactions it reconciled (a split adding up to zero) out of every later delta, so a
-    # sync alone would list them as left to reconcile for good. A store that fails only
+    # What YNAB answers goes to `store.save_transactions` at once, ahead of the sync: YNAB
+    # leaves a split adding up to zero out of every later delta (see `Store.sync`). A store that fails only
     # warns on `progress`. `store` has no default: None is for a copy that cannot be opened
 ```
 
@@ -607,6 +606,9 @@ class Store:
         # budget's accounts (closed kept, deleted skipped) and categories (client.categories,
         # in YNAB's order, deleted skipped), stores the
         # new server_knowledge (never a lower one than stored), all in one SQLite transaction.
+        # YNAB leaves every change to a split adding up to zero out of the deltas (its delete
+        # does come), so with a delta the ones not reconciled in the copy are asked for in one
+        # client.transactions(since_date=the oldest); only those that differ count as changes.
         # A 409 on a delta forgets the budget's rows and knowledge and redoes a full fetch once.
         # Then runs the ghost repair and reports it in ghosts_removed: a match approved in
         # YNAB hides the imported row (404) without a delta tombstone, so the rows that share

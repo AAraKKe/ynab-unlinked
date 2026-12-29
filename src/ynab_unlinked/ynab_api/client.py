@@ -245,7 +245,7 @@ class Client:
         """Set the cleared status of the transactions, and nothing else.
 
         Returns the transactions as YNAB saved them. A later delta is not sure to bring them:
-        one with a total of zero, reconciled here, never came back in any.
+        YNAB leaves every change to a split adding up to zero out of them.
 
         Only the id and the status are sent: an account id read earlier could be stale and
         would move a transaction the user moved in YNAB meanwhile back where it was.

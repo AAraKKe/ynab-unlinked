@@ -124,20 +124,29 @@ class YnabClientStub(Client):
     def update_silently(self, transactions: Sequence[TransactionDetail]) -> None:
         """Answer updating `transactions` as YNAB does for a split adding up to zero.
 
-        The update applies and its answer says so, but no delta ever brings the transaction
-        again: from the first update on, listing the transactions brings nothing.
+        The update applies, its answer says so and listing the budget since a date has it, but
+        no delta ever brings the transaction again: from now on every delta is empty. To
+        change one as if in YNAB itself, update it through a `Client`, not through yul.
         """
         held = {t.id: t for t in transactions}
         api = self.api("transactions")
 
-        def update(plan_id: str, data: PatchTransactionsWrapper) -> SaveTransactionsResponse:
-            for sent in data.transactions:
-                assert sent.id is not None
-                held[sent.id] = held[sent.id].model_copy(update={"cleared": sent.cleared})
-            api.get_transactions.return_value = TransactionsResponse(
-                data=TransactionsResponseData(transactions=[], server_knowledge=2)
+        def listing(
+            plan_id: str,
+            since_date: dt.date | None = None,
+            last_knowledge_of_server: int | None = None,
+        ) -> TransactionsResponse:
+            found = [] if since_date is None else held.values()
+            return TransactionsResponse(
+                data=TransactionsResponseData(
+                    transactions=[t for t in found if t.var_date >= since_date], server_knowledge=2
+                )
             )
+
+        def update(plan_id: str, data: PatchTransactionsWrapper) -> SaveTransactionsResponse:
             ids = [sent.id for sent in data.transactions if sent.id is not None]
+            for sent in data.transactions:
+                held[sent.id] = held[sent.id].model_copy(update={"cleared": sent.cleared})
             return SaveTransactionsResponse(
                 data=SaveTransactionsResponseData(
                     transaction_ids=ids,
@@ -146,6 +155,7 @@ class YnabClientStub(Client):
                 )
             )
 
+        api.get_transactions.side_effect = listing
         api.update_transactions.side_effect = update
 
     def accounts(self) -> MagicMock:
