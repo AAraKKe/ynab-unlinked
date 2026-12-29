@@ -321,6 +321,7 @@ def serve(home: Path) -> None:
         DateFormat,
         MonthDetail,
         MonthSummary,
+        Payee,
         PlanDetail,
         PlanSummary,
         SubTransaction,
@@ -438,6 +439,9 @@ def serve(home: Path) -> None:
 
         def categories(self, budget_id: str) -> list[CategoryGroupWithCategories]:
             return groups
+
+        def payees(self, budget_id: str) -> list[Payee]:
+            return []
 
         def months(self, budget_id: str) -> list[MonthSummary]:
             return months

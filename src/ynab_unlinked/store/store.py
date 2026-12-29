@@ -17,6 +17,7 @@ from ynab import (
     CategoryGroupWithCategories,
     MonthDetail,
     MonthSummary,
+    Payee,
     TransactionClearedStatus,
     TransactionDetail,
 )
@@ -138,6 +139,13 @@ class SyncResult:
     categories: int = 0
     ghosts_removed: int = 0
     """Rows YNAB merged away without a tombstone, flagged deleted by the ghost repair."""
+    renamed: int = 0
+    """Transactions and split lines that took the new name of their payee or category."""
+
+    @property
+    def changed(self) -> bool:
+        """Whether the copy may read differently than before the sync."""
+        return bool(self.full or self.transactions_changed or self.ghosts_removed or self.renamed)
 
 
 @dataclass(frozen=True)
@@ -246,7 +254,8 @@ class Store:
         The first sync of a budget fetches every transaction; later ones only what changed
         since the stored server knowledge. If YNAB rejects that knowledge, the budget is
         forgotten and fetched again from scratch. A full fetch flags deleted every row it did
-        not return, so a delete a delta missed does not stay in the copy.
+        not return, so a delete a delta missed does not stay in the copy. A payee or a
+        category renamed in YNAB is renamed in every transaction of the copy.
         """
         knowledge = self._server_knowledge(budget_id)
         try:
@@ -422,6 +431,10 @@ class Store:
         categories = sum(len(group.categories) for group in groups if not group.deleted)
         progress.done(f"{categories} categories received")
 
+        progress.start("Fetching payees from YNAB")
+        payees = client.payees(budget_id)
+        progress.done(f"{len(payees)} payees received")
+
         progress.start("Fetching months from YNAB")
         months = client.months(budget_id)
         progress.done(f"{len(months)} months received")
@@ -440,6 +453,7 @@ class Store:
                 self._tombstone_missing(conn, budget_id, {t.id for t in transactions})
             self._replace_accounts(conn, budget_id, accounts)
             self._replace_categories(conn, budget_id, groups)
+            renamed = self._rename(conn, budget_id, payees)
             self._replace_months(conn, budget_id, months)
             self._save_past_months(conn, budget_id, past, fetched_at)
             # With two app runs on one file, an older delta can be written last: never let
@@ -459,6 +473,7 @@ class Store:
             accounts=len(accounts),
             server_knowledge=new_knowledge,
             categories=categories,
+            renamed=renamed,
         )
         return result, {t.id for t in transactions}
 
@@ -476,8 +491,8 @@ class Store:
         conn.executemany(
             "INSERT OR REPLACE INTO transactions (budget_id, id, account_id, date, amount, "
             "cleared, approved, deleted, payee_name, category_name, import_id, memo, "
-            "transfer_account_id, matched_transaction_id, category_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "transfer_account_id, matched_transaction_id, category_id, payee_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     budget_id,
@@ -495,6 +510,7 @@ class Store:
                     None if t.transfer_account_id is None else str(t.transfer_account_id),
                     None if t.matched_transaction_id is None else str(t.matched_transaction_id),
                     _text(t.category_id),
+                    _text(t.payee_id),
                 )
                 for t in transactions
             ],
@@ -507,7 +523,7 @@ class Store:
         conn.executemany(
             "INSERT OR REPLACE INTO subtransactions (budget_id, id, transaction_id, amount, "
             "memo, payee_name, category_id, category_name, transfer_account_id, deleted, "
-            "transfer_transaction_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "transfer_transaction_id, payee_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     budget_id,
@@ -521,6 +537,7 @@ class Store:
                     _text(sub.transfer_account_id),
                     sub.deleted,
                     sub.transfer_transaction_id,
+                    _text(sub.payee_id),
                 )
                 for t in transactions
                 for sub in t.subtransactions
@@ -544,6 +561,39 @@ class Store:
             (budget_id,),
         )
         conn.execute("DELETE FROM received")
+
+    @staticmethod
+    def _rename(conn: sqlite3.Connection, budget_id: str, payees: Sequence[Payee]) -> int:
+        """Give every row the current name of its payee and category. Returns how many changed.
+
+        YNAB sends the names inside each transaction, but renaming a payee or a category does
+        not change its transactions, so no delta brings them again. Merging or deleting one
+        does. A row whose id is not in the lists (a split's own "Split" category) keeps the
+        name it came with. `categories` must hold the names of this sync already.
+        """
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS payee_names (id TEXT PRIMARY KEY, name TEXT)")
+        conn.execute("DELETE FROM payee_names")
+        conn.executemany(
+            "INSERT OR REPLACE INTO payee_names (id, name) VALUES (?, ?)",
+            [(str(payee.id), payee.name) for payee in payees if not payee.deleted],
+        )
+        renamed = 0
+        for table in ("transactions", "subtransactions"):
+            renamed += conn.execute(
+                f"UPDATE {table} SET "
+                "payee_name = COALESCE(p.name, r.payee_name), "
+                "category_name = COALESCE(c.name, r.category_name) "
+                f"FROM {table} r "
+                "LEFT JOIN payee_names p ON p.id = r.payee_id "
+                "LEFT JOIN categories c ON c.budget_id = r.budget_id AND c.id = r.category_id "
+                f"WHERE r.budget_id = ? AND {table}.budget_id = r.budget_id "
+                f"AND {table}.id = r.id "
+                "AND (p.name IS NOT NULL AND p.name IS NOT r.payee_name "
+                "OR c.name IS NOT NULL AND c.name IS NOT r.category_name)",
+                (budget_id,),
+            ).rowcount
+        conn.execute("DELETE FROM payee_names")
+        return renamed
 
     @staticmethod
     def _replace_months(

@@ -17,6 +17,8 @@ from ynab import (
     MonthSummary,
     NewTransaction,
     PatchTransactionsWrapper,
+    Payee,
+    PayeesApi,
     PlanDetail,
     PlansApi,
     PlanSummary,
@@ -89,11 +91,12 @@ class ApisType(TypedDict):
     accounts: type[AccountsApi]
     categories: type[CategoriesApi]
     months: type[MonthsApi]
+    payees: type[PayeesApi]
     transactions: type[TransactionsApi]
 
 
-SupportedApisType = PlansApi | AccountsApi | CategoriesApi | MonthsApi | TransactionsApi
-SupportedApisNames = Literal["budget", "accounts", "categories", "months", "transactions"]
+SupportedApisType = PlansApi | AccountsApi | CategoriesApi | MonthsApi | PayeesApi | TransactionsApi
+SupportedApisNames = Literal["budget", "accounts", "categories", "months", "payees", "transactions"]
 
 
 class BalanceAdjustment(Protocol):
@@ -115,6 +118,7 @@ class Client:
             "accounts": AccountsApi,
             "categories": CategoriesApi,
             "months": MonthsApi,
+            "payees": PayeesApi,
             "transactions": TransactionsApi,
         }
 
@@ -129,6 +133,9 @@ class Client:
 
     @overload
     def api(self, api_name: Literal["months"]) -> MonthsApi: ...
+
+    @overload
+    def api(self, api_name: Literal["payees"]) -> PayeesApi: ...
 
     @overload
     def api(self, api_name: Literal["transactions"]) -> TransactionsApi: ...
@@ -163,6 +170,12 @@ class Client:
         api = self.api("categories")
         response = api.get_categories(budget_id)
         return response.data.category_groups
+
+    def payees(self, budget_id: str) -> list[Payee]:
+        """Every payee of the budget, the ones of transfers ("Transfer : Savings") included."""
+        api = self.api("payees")
+        response = api.get_payees(budget_id)
+        return response.data.payees
 
     def months(self, budget_id: str) -> list[MonthSummary]:
         """Every month of the budget with its note and YNAB's totals; deleted ones left out."""

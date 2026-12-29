@@ -1,6 +1,7 @@
 import datetime as dt
 import gc
 import threading
+import uuid
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from nicegui.testing.user import User
 from pytest_mock import MockerFixture
 from ynab import ApiException
 
-from tests.factories import AccountFactory, TransactionDetailFactory
+from tests.factories import AccountFactory, PayeeFactory, TransactionDetailFactory
 from tests.helpers.web import arrived, record_threads
 from tests.helpers.ynab_api import YnabClientStub
 from ynab_unlinked.config import LatestConfig
@@ -192,6 +193,43 @@ async def test_a_sync_that_removes_merged_ghosts_says_so_in_the_log(
             {"changes": 1, "full": False, "ghosts": 1},
         )
     ]
+
+
+@pytest.mark.version("V4")
+async def test_a_payee_renamed_in_ynab_reaches_the_page_on_screen(
+    user: User, ynab_api: YnabClientStub, store_file: Path
+):
+    shop = uuid.UUID(int=21)
+    account = AccountFactory()
+    response = ynab_api.api("transactions").get_transactions.return_value
+    response.data.transactions = [
+        TransactionDetailFactory(account_id=account.id, payee_id=shop, payee_name="Coffe")
+    ]
+    response.data.server_knowledge = 7
+    ynab_api.api("accounts").get_accounts.return_value.data.accounts = [account]
+    ynab_api.answer_payees(PayeeFactory(id=shop, name="Coffe"))
+    config, client = state().require()
+    budget_id = config.budget.id
+    Store(store_file).sync(client, budget_id)
+    await user.open("/reconcile")
+    await user.should_see(marker=f"toggle-{account.id}", retries=20)
+    user.find(marker=f"toggle-{account.id}").click()
+    await user.should_see("Coffe", retries=20)
+    # No delta brings a transaction for the rename of its payee
+    response.data.transactions = []
+    ynab_api.answer_payees(PayeeFactory(id=shop, name="Coffee"))
+
+    user.find(marker="sync-chip").click()
+
+    await user.should_see("0 changes pulled from YNAB · 1 renamed", retries=20)
+    # Drawn again with the new name, its list folded as at first
+    await user.should_see("Show 1 transaction", retries=20)
+    user.find(marker=f"toggle-{account.id}").click()
+    await user.should_see("Coffee", retries=20)
+    # Opening the view synced and logged too: the newest entry is the chip's
+    latest = Store(store_file).activity(budget_id)[0]
+    assert latest.message == "Synced · 0 changes from YNAB · 1 renamed"
+    assert latest.details == {"changes": 0, "full": False, "renamed": 1}
 
 
 @pytest.mark.version("V4")

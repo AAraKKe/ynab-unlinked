@@ -583,6 +583,8 @@ class SyncResult:
     full: bool; transactions_changed: int; accounts: int; server_knowledge: int
     categories: int = 0                         # categories received
     ghosts_removed: int = 0                     # rows flagged deleted by the ghost repair
+    renamed: int = 0                            # rows that took their payee's or category's new name
+    changed: bool                               # property: the copy may read differently now
 
 @dataclass(frozen=True)
 class Activity:
@@ -601,7 +603,8 @@ class Store:
         # client.transactions_delta(budget_id, knowledge). Upserts rows, keeps deleted rows
         # flagged, replaces the lines of every split received (subtransactions), replaces the
         # budget's accounts (closed kept, deleted skipped) and categories (client.categories,
-        # in YNAB's order, deleted skipped), stores the
+        # in YNAB's order, deleted skipped), gives every row the current name of its payee
+        # (client.payees) and category, stores the
         # new server_knowledge (never a lower one than stored), all in one SQLite transaction.
         # A 409 on a delta forgets the budget's rows and knowledge and redoes a full fetch once.
         # Then runs the ghost repair and reports it in ghosts_removed: a match approved in
@@ -668,6 +671,7 @@ activity; the caller decides what is worth an entry. The schema steps are
 and `transactions_with_knowledge(budget_id, since_date=None) -> tuple[list[TransactionDetail], int]`,
 and `transaction_exists(budget_id, transaction_id) -> bool` (False on a 404, other errors raise),
 and `categories(budget_id) -> list[CategoryGroupWithCategories]` (GET /categories, every sync),
+and `payees(budget_id) -> list[Payee]` (GET /payees, every sync),
 and `months(budget_id) -> list[MonthSummary]` (GET /months, every sync, deleted left out),
 and `month(budget_id, month) -> MonthDetail` (GET /months/{month}: every category as it stood
 in that month).
@@ -690,6 +694,10 @@ YNAB stays as fetched until the next full sync.
 `Store.category_balances(budget_id, category_id) -> dict[dt.date, int]` gives a category's
 balance at the end of each of those months, by the month's first day; the current month is
 `StoredCategory.balance`.
+Migration 0011 adds `payee_id` to `transactions` and `subtransactions`, and empties `sync_state`
+so a full sync fills it in. Renaming a payee or a category changes none of its transactions for
+YNAB, so no delta brings them: every sync writes the current names by id over the stored ones
+(`Store._rename`), counted in `SyncResult.renamed`. Merging or deleting a payee does bring them.
 
 ```python
 # core/history.py
@@ -1479,7 +1487,7 @@ that number in the message and shows `file` in mono.
 | `reconcile` | `Reconciled {count} transactions in {n} accounts` | `count`, `accounts: [{id, name, count}]` |
 | `adjustment` | `Balance of {account_name} set to {new} ({signed amount})` | `account_id`, `account_name`, `old`, `new`, `amount` (milliunits) |
 | `remove` | `Removed {paths} from this computer`, each path as `imported_files.shown` gives it, joined by `text.name_list` (`imported_files.removal_log`) | `count`, `files: [{path, digest}]` (the absolute path, and the SHA-256 of the bytes the file held: the ones that were imported) |
-| `sync` | `Synced · {changes} changes from YNAB`, plus ` · {ghosts} stale removed` when ghosts > 0 | `changes`, `full`, `ghosts` (only when > 0) |
+| `sync` | `Synced · {changes} changes from YNAB`, plus ` · {ghosts} stale removed` when ghosts > 0 and ` · {renamed} renamed` when renamed > 0 | `changes`, `full`, `ghosts` and `renamed` (only when > 0) |
 | `config` | free text | free |
 
 Amounts in messages are formatted with `state().formatter`; in details they are milliunits.
@@ -1494,7 +1502,7 @@ the same shapes through
 `ynab_unlinked.activity`, at `store_path()`; a store it cannot open only warns. The app's
 next sync brings the transactions.
 Use singular nouns for 1 ("1 change"). `AppState._sync` logs `sync` only when the sync was
-full, brought changes or removed ghosts (one runs at every start). Home reads: the newest
+full, brought changes, removed ghosts or renamed rows (`SyncResult.changed`; one runs at every start). Home reads: the newest
 `reconcile` (hero change since), the newest `import` per `details["loader"]` (the last
 imports line, 3.4.2) and the newest `adjustment` per `details["account_id"]` (when a balance
 kept by hand was last set, with the transactions carrying the payee or the memo of the
