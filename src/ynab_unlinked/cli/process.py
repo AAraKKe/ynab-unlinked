@@ -7,6 +7,7 @@ from ynab import Account, TransactionClearedStatus
 
 from ynab_unlinked.activity import log_import, log_removal
 from ynab_unlinked.cli import display
+from ynab_unlinked.cli.cli_errors import ynab_error_message
 from ynab_unlinked.cli.context_object import YnabUnlinkedContext
 from ynab_unlinked.cli.display import CliProgress, bullet_list, confirm, console, info, question
 from ynab_unlinked.cli.utils import display_import_table, display_transaction_table
@@ -17,6 +18,7 @@ from ynab_unlinked.core.importing import (
     ImportPlan,
     ImportRow,
     RowStatus,
+    Unscheduled,
     build_import_plan,
     commit_import_plan,
 )
@@ -25,7 +27,13 @@ from ynab_unlinked.entities.registry import loaders
 from ynab_unlinked.exceptions import ParsingError
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import Store, store_path
-from ynab_unlinked.text import name_list, plural, refused_why
+from ynab_unlinked.text import (
+    UNSCHEDULED_RETRY,
+    done_title,
+    name_list,
+    plural,
+    refused_why,
+)
 from ynab_unlinked.ynab_api.client import Client
 
 
@@ -122,9 +130,10 @@ def plan_notes(plan: ImportPlan, formatter: Formatter) -> None:
         bullet_list(
             # Bank and YNAB text, never markup
             escape(
-                f"{formatter.format_date(row.transaction.date)} {row.transaction.payee} "
-                f"{formatter.format_amount(row.transaction.amount)}: same amount as "
-                f"{row.twin.payee or 'a transaction'} on {formatter.format_date(row.twin.date)}"
+                f"{_row_text(row, formatter)}: same amount as "
+                f"{row.twin.payee or 'a transaction'}"
+                f"{', scheduled for' if row.twin.scheduled else ' on'} "
+                f"{formatter.format_date(row.twin.date)}"
             )
             for row in held
             if row.twin is not None
@@ -146,10 +155,7 @@ def refused_notes(refused: Sequence[tuple[str, Sequence[ImportRow]]], formatter:
         console().print(
             bullet_list(
                 # Bank text, never markup
-                escape(
-                    f"{formatter.format_date(row.transaction.date)} {row.transaction.payee} "
-                    f"{formatter.format_amount(row.transaction.amount)}"
-                )
+                escape(_row_text(row, formatter))
                 for row in rows
             )
         )
@@ -160,6 +166,28 @@ def refused_notes(refused: Sequence[tuple[str, Sequence[ImportRow]]], formatter:
             f"import, leave {'it' if one else 'them'} out in the review of an import in "
             "`yul app`."
         )
+    )
+
+
+def unscheduled_notes(unscheduled: Sequence[Unscheduled], formatter: Formatter) -> None:
+    """Name the rows that could not be scheduled (`ImportResult.unscheduled`) and why."""
+    if not unscheduled:
+        return
+    display.error(f"{plural(len(unscheduled), 'row')} could not be scheduled:")
+    console().print(
+        bullet_list(
+            # Bank and YNAB text, never markup
+            escape(f"{_row_text(failed.row, formatter)}: {ynab_error_message(failed.error)}")
+            for failed in unscheduled
+        )
+    )
+    info(UNSCHEDULED_RETRY)
+
+
+def _row_text(row: ImportRow, formatter: Formatter) -> str:
+    return (
+        f"{formatter.format_date(row.transaction.date)} {row.transaction.payee} "
+        f"{formatter.format_amount(row.transaction.amount)}"
     )
 
 
@@ -286,12 +314,16 @@ def process_transactions(
     display_import_table(plan.rows, context.formatter)
     plan_notes(plan, context.formatter)
 
-    if not plan.new_rows:
+    if not plan.unsent:
         info("🎉 All done! Nothing to do.")
         offer_removal(config, read, interactive=not context.yes)
         return
 
     display.info(f"Transactions to import:       {len(plan.new_rows)}")
+    if to_schedule := len(plan.rows_to_schedule):
+        display.info(f"To schedule on their date:    {to_schedule}")
+    if scheduled := len(plan.with_status(RowStatus.SCHEDULED)):
+        display.info(f"Already scheduled:            {scheduled}")
     if left_out := len(plan.with_status(RowStatus.EXCLUDED)):
         display.info(f"Left out:                     {left_out}")
     if held := len(plan.with_status(RowStatus.MAYBE_IN_YNAB)):
@@ -315,8 +347,13 @@ def process_transactions(
         )
 
     refused_notes([("", result.refused)], context.formatter)
+    unscheduled_notes(result.unscheduled, context.formatter)
     log_import(config, loader=entity.name(), plan=plan, result=result)
 
-    created = result.created
-    display.success(f"🎉 All done! {created} transaction{'' if created == 1 else 's'} imported.")
+    done = done_title(result.created, len(result.scheduled))
+    if result.unscheduled:
+        # The file is still needed for the rows YNAB does not have: it stays
+        display.info(f"{done}.")
+        raise typer.Exit(1)
+    display.success(f"🎉 All done! {done}.")
     offer_removal(config, read, interactive=not context.yes)

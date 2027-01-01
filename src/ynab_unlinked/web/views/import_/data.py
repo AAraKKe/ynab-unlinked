@@ -19,14 +19,16 @@ from ynab_unlinked.core.importing import (
     ImportRow,
     RowStatus,
     Twin,
+    Unscheduled,
     rows_to_send,
+    send_count,
 )
 from ynab_unlinked.entities.registry import AUTO, LoaderOption, LoaderSpec
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.models import Transaction, milliunits
 from ynab_unlinked.store import ExcludedRow, StoredAccount
 from ynab_unlinked.text import name_list, refused_why
-from ynab_unlinked.web.wording import plural
+from ynab_unlinked.web.wording import plural, short_date, ynab_error_message
 
 STEPS = ("Files", "Review", "Done")
 FILE_COLORS = {
@@ -206,18 +208,28 @@ def chosen_accounts(items: Sequence[ImportFile]) -> list[tuple[str, str]]:
 
 STATUS_LABELS = {
     RowStatus.NEW: "new",
+    RowStatus.SCHEDULE: "schedule",
     RowStatus.MAYBE_IN_YNAB: "may be in YNAB",
+    RowStatus.SCHEDULED: "already scheduled",
     RowStatus.IN_YNAB: "already in YNAB",
     RowStatus.MATCHED: "matched in YNAB",
     RowStatus.EXCLUDED: "left out",
 }
-"""The tag of a row, in the order the legend lists them."""
+"""The tag of a row, in the order the legend lists them. In a table the one of a row to schedule
+also says when (`status_tag`)."""
 
 STATUS_MEANINGS = {
     RowStatus.NEW: "Sent to YNAB when you import.",
+    RowStatus.SCHEDULE: (
+        "Dated after today. YNAB gets it as a scheduled transaction on that date when you import."
+    ),
     RowStatus.MAYBE_IN_YNAB: (
-        "Has the same amount as a transaction you entered by hand and matched in YNAB, so it "
-        "is probably there already. Not sent unless you choose Import anyway."
+        "Has the same amount as a transaction you entered by hand and matched in YNAB, or "
+        "scheduled there for another day, so it is probably there already. Not sent unless you "
+        "say so."
+    ),
+    RowStatus.SCHEDULED: (
+        "YNAB has it as a scheduled transaction, with the same date and amount. Never sent twice."
     ),
     RowStatus.IN_YNAB: "Imported before. Never sent twice.",
     RowStatus.MATCHED: (
@@ -231,7 +243,15 @@ STATUS_MEANINGS = {
 """What each tag means, as the legend above the rows says it."""
 
 
-SETTLED = frozenset({RowStatus.IN_YNAB, RowStatus.MATCHED, RowStatus.EXCLUDED})
+def status_tag(row: ImportRow, today: dt.date) -> str:
+    """The tag of a row in a table: "new", "schedule for 5 Jan"."""
+    label = STATUS_LABELS[row.status]
+    if row.status is RowStatus.SCHEDULE:
+        return f"{label} for {short_date(row.transaction.date, today)}"
+    return label
+
+
+SETTLED = frozenset({RowStatus.SCHEDULED, RowStatus.IN_YNAB, RowStatus.MATCHED, RowStatus.EXCLUDED})
 """The rows an import never sends and that ask nothing of the user: `HIDE_SETTLED` hides them.
 A row that may be in YNAB is not one of them, it waits for a choice."""
 
@@ -256,6 +276,7 @@ def hidden_note(plan: ImportPlan) -> str | None:
         f"{count} {label}"
         for count, label in (
             (plan.already_imported_count, STATUS_LABELS[RowStatus.IN_YNAB]),
+            (scheduled_count(plan), STATUS_LABELS[RowStatus.SCHEDULED]),
             (left_out_count(plan), STATUS_LABELS[RowStatus.EXCLUDED]),
         )
         if count
@@ -277,23 +298,62 @@ def left_out_count(plan: ImportPlan) -> int:
     return len(plan.with_status(RowStatus.EXCLUDED))
 
 
+def scheduled_count(plan: ImportPlan) -> int:
+    """Rows not sent because YNAB has them as scheduled transactions."""
+    return len(plan.with_status(RowStatus.SCHEDULED))
+
+
 def held_count(plan: ImportPlan) -> int:
     """Rows not sent because they may be in YNAB, until the user decides."""
     return len(plan.with_status(RowStatus.MAYBE_IN_YNAB))
 
 
-def send_counts(ready: Sequence[ImportFile]) -> list[int]:
-    """How many rows each of these files sends, in the order they are committed: a row two
-    files share goes to an account with the first of them only (`core.importing.rows_to_send`)."""
+def send_counts(ready: Sequence[ImportFile]) -> list[tuple[int, int]]:
+    """How many rows each of these files creates and schedules, in the order they are
+    committed: a row two files share goes to an account with the first of them only
+    (`core.importing.rows_to_send`)."""
     plans = [item.plan for item in ready if item.plan is not None]
-    return [len(rows_to_send(plan, plans[:index])) for index, plan in enumerate(plans)]
+    return [send_count(rows_to_send(plan, plans[:index])) for index, plan in enumerate(plans)]
+
+
+def send_totals(ready: Sequence[ImportFile]) -> tuple[int, int]:
+    """How many rows an import of these files creates and schedules."""
+    counts = send_counts(ready)
+    return sum(creates for creates, _ in counts), sum(schedules for _, schedules in counts)
+
+
+def import_label(creates: int, schedules: int) -> str:
+    """The button of Review: what it is about to do."""
+    if not schedules:
+        return f"Import {plural(creates, 'transaction')}"
+    if not creates:
+        return f"Schedule {plural(schedules, 'transaction')}"
+    return f"Import {creates} and schedule {schedules}"
 
 
 def twin_note(twin: Twin, formatter: Formatter) -> str:
     """Why a row may be in YNAB: the transaction there it looks like."""
+    payee, date = twin.payee or "a transaction", formatter.format_date(twin.date)
+    if twin.scheduled:
+        return f"Same amount as {payee}, scheduled for {date} in YNAB"
+    return f"Same amount as {payee} on {date} in YNAB"
+
+
+def scheduled_note(row: ImportRow) -> str | None:
+    """Which scheduled transaction in YNAB a row is, when its payee is not the bank's."""
+    if row.scheduled is None or not row.scheduled.payee:
+        return None
+    if row.scheduled.payee.casefold() == row.transaction.payee.casefold():
+        return None
+    return f"Scheduled in YNAB as {row.scheduled.payee}"
+
+
+def unscheduled_note(failed: Unscheduled, formatter: Formatter) -> str:
+    """A row that could not be scheduled, and why, on its file's card in Done."""
+    transaction = failed.row.transaction
     return (
-        f"Same amount as {twin.payee or 'a transaction'} on {formatter.format_date(twin.date)} "
-        "in YNAB"
+        f"Could not schedule {transaction.payee} ({formatter.format_amount(transaction.amount)}) "
+        f"for {formatter.format_date(transaction.date)}. {ynab_error_message(failed.error)}"
     )
 
 
@@ -308,21 +368,56 @@ def excluded_row(account_id: str, row: ImportRow) -> ExcludedRow:
     )
 
 
-def done_summary(refused: int, skipped: int, failed: int, left_out: int = 0, held: int = 0) -> str:
+@dataclass
+class Totals:
+    """What an import of several files did, added up for the Done card."""
+
+    created: int = 0
+    scheduled: int = 0
+    refused: int = 0
+    """Rows YNAB did not take."""
+    unscheduled: int = 0
+    """Rows that could not be scheduled."""
+    skipped: int = 0
+    """Rows already in YNAB."""
+    already_scheduled: int = 0
+    left_out: int = 0
+    held: int = 0
+    """Rows that may be in YNAB."""
+    failed: int = 0
+    """Files of which nothing was sent."""
+
+    @property
+    def nothing_went_in(self) -> bool:
+        """Something was sent, and nothing of it is in YNAB."""
+        sent = self.refused or self.unscheduled or self.failed
+        return bool(sent) and not (self.created or self.scheduled)
+
+
+def done_summary(totals: Totals) -> str:
     """The line under the Done title: rows YNAB did not take, rows skipped, left out and
     held back, files failed."""
-    lede = f"YNAB did not take {refused}, see below. " if refused else ""
-    lede += (
-        f"{skipped} {'was' if skipped == 1 else 'were'} already there and "
-        f"{'was' if skipped == 1 else 'were'} skipped."
-    )
-    if left_out:
-        lede += f" {left_out} {'was' if left_out == 1 else 'were'} left out."
-    if held:
-        lede += f" {held} may be in YNAB and {'was' if held == 1 else 'were'} not sent."
-    if failed:
-        lede += f" {plural(failed, 'file')} failed, see above."
-    return lede
+
+    def were(count: int) -> str:
+        return f"{count} {'was' if count == 1 else 'were'}"
+
+    skipped = totals.skipped
+    lede = f"YNAB did not take {totals.refused}, see below. " if totals.refused else ""
+    if totals.unscheduled:
+        lede += f"{totals.unscheduled} could not be scheduled, see above. "
+    if skipped or not totals.already_scheduled:
+        lede += f"{were(skipped)} already there and {'was' if skipped == 1 else 'were'} skipped. "
+    if totals.already_scheduled:
+        lede += f"{were(totals.already_scheduled)} already scheduled and not sent again. "
+    if totals.left_out:
+        lede += f"{were(totals.left_out)} left out. "
+    if totals.held:
+        lede += (
+            f"{totals.held} may be in YNAB and {'was' if totals.held == 1 else 'were'} not sent. "
+        )
+    if totals.failed:
+        lede += f"{plural(totals.failed, 'file')} failed, see above."
+    return lede.rstrip()
 
 
 def refused_title(count: int) -> str:

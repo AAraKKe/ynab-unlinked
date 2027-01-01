@@ -22,15 +22,20 @@ from ynab import (
     PlanDetail,
     PlansApi,
     PlanSummary,
+    PostScheduledTransactionWrapper,
     PostTransactionsWrapper,
+    SaveScheduledTransaction,
     SaveTransactionWithIdOrImportId,
+    ScheduledTransactionDetail,
+    ScheduledTransactionFrequency,
+    ScheduledTransactionsApi,
     TransactionClearedStatus,
     TransactionDetail,
     TransactionsApi,
 )
 from ynab.rest import RESTResponse
 
-from ynab_unlinked.models import PendingImport, milliunits
+from ynab_unlinked.models import PendingImport, Transaction, milliunits
 
 from .errors import api_status
 
@@ -93,10 +98,21 @@ class ApisType(TypedDict):
     months: type[MonthsApi]
     payees: type[PayeesApi]
     transactions: type[TransactionsApi]
+    scheduled: type[ScheduledTransactionsApi]
 
 
-SupportedApisType = PlansApi | AccountsApi | CategoriesApi | MonthsApi | PayeesApi | TransactionsApi
-SupportedApisNames = Literal["budget", "accounts", "categories", "months", "payees", "transactions"]
+SupportedApisType = (
+    PlansApi
+    | AccountsApi
+    | CategoriesApi
+    | MonthsApi
+    | PayeesApi
+    | TransactionsApi
+    | ScheduledTransactionsApi
+)
+SupportedApisNames = Literal[
+    "budget", "accounts", "categories", "months", "payees", "transactions", "scheduled"
+]
 
 
 class BalanceAdjustment(Protocol):
@@ -120,6 +136,7 @@ class Client:
             "months": MonthsApi,
             "payees": PayeesApi,
             "transactions": TransactionsApi,
+            "scheduled": ScheduledTransactionsApi,
         }
 
     @overload
@@ -139,6 +156,9 @@ class Client:
 
     @overload
     def api(self, api_name: Literal["transactions"]) -> TransactionsApi: ...
+
+    @overload
+    def api(self, api_name: Literal["scheduled"]) -> ScheduledTransactionsApi: ...
 
     def api(self, api_name: SupportedApisNames) -> SupportedApisType:
         if (api := self._apis.get(api_name)) is None:
@@ -252,16 +272,46 @@ class Client:
             duplicate_import_ids=tuple(response.data.duplicate_import_ids or ()),
         )
 
+    def scheduled_transactions(self, budget_id: str) -> list[ScheduledTransactionDetail]:
+        """The scheduled transactions of the budget YNAB has not entered yet, recurring ones
+        on their next date. A transfer is listed once, from the account it leaves."""
+        api = self.api("scheduled")
+        response = api.get_scheduled_transactions(budget_id)
+        return [s for s in response.data.scheduled_transactions if not s.deleted]
+
+    def schedule_transaction(
+        self, budget_id: str, account_id: str, transaction: Transaction
+    ) -> None:
+        """Create a one-off scheduled transaction on the transaction's own date.
+
+        It takes one per request and no import id: YNAB ignores one sent here.
+        """
+        self.api("scheduled").create_scheduled_transaction(
+            budget_id,
+            data=PostScheduledTransactionWrapper(
+                scheduled_transaction=SaveScheduledTransaction(
+                    account_id=UUID(account_id),
+                    date=transaction.date,
+                    amount=milliunits(transaction.amount),
+                    payee_name=transaction.payee[:PAYEE_NAME_LIMIT],
+                    frequency=ScheduledTransactionFrequency.NEVER,
+                )
+            ),
+        )
+
     def update_transactions(
         self, budget_id: str, transaction_ids: Sequence[str], cleared: TransactionClearedStatus
-    ) -> None:
+    ) -> list[TransactionDetail]:
         """Set the cleared status of the transactions, and nothing else.
+
+        Returns the transactions as YNAB saved them. A later delta is not sure to bring them:
+        YNAB leaves every change to a split adding up to zero out of them.
 
         Only the id and the status are sent: an account id read earlier could be stale and
         would move a transaction the user moved in YNAB meanwhile back where it was.
         """
         if not transaction_ids:
-            return
+            return []
 
         api = self.api("transactions")
 
@@ -269,10 +319,11 @@ class Client:
             SaveTransactionWithIdOrImportId(id=transaction_id, cleared=cleared)
             for transaction_id in transaction_ids
         ]
-        api.update_transactions(
+        response = api.update_transactions(
             plan_id=budget_id,
             data=PatchTransactionsWrapper(transactions=to_update),
         )
+        return list(response.data.transactions or ())
 
     def account(self, budget_id: str, account_id: str) -> Account:
         api = self.api("accounts")

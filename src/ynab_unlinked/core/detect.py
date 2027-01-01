@@ -8,12 +8,12 @@ decide what to do with ambiguity.
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ynab_unlinked import clock
 from ynab_unlinked.entities.registry import AUTO, LoaderOption, LoaderSpec, loaders
 from ynab_unlinked.exceptions import ParsingError
 
@@ -172,7 +172,7 @@ def _resolve_auto(option: LoaderOption, hints: Mapping[str, str]) -> str:
     if option.key == "year":
         # A statement without year is dated in the current one. The Sabadell parser moves
         # back every row this would put after today: a December statement read in January.
-        return str(dt.date.today().year)
+        return str(clock.today().year)
 
     if choices:
         return choices[0]

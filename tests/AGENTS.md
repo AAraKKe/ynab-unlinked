@@ -156,11 +156,20 @@ a regression being pinned, a workaround. Test names carry the intent; keep them 
   transactions. Call it, with no ids if none is refused, in every test that sends more than
   one file or imports twice: the bare mock takes anything. It does not change what YNAB
   lists: a second import in a test sets the listing to what the first one created.
+  `ynab_api.update_silently(transactions)` makes updating them answer as YNAB does for a
+  split adding up to zero: the answer and a listing since a date hold the
+  change, and no later delta brings it.
+  `ynab_api.refuse_future_dates(today)` makes creating transactions answer as YNAB does to a
+  date after that day: it refuses the whole request. Call it in every test with a row after
+  today. `answer_scheduled(*scheduled)` is what YNAB has scheduled (nothing by default),
+  `scheduled_payees()` what was scheduled, `fail_scheduling(fail)` makes it fail by payee, and
+  `ynab_error(detail)` is YNAB refusing a request with the reason it gives.
   `ynab_api.answer_payees(*payees)` sets the payees YNAB lists, none by default.
   `load_entity` registers a stub
   entity as `yul load test`; `today` freezes time to 2025-05-15.
 - `tests/factories.py` builds domain and SDK objects: `TransactionFactory`,
-  `PendingImportFactory`, `ImportRowFactory`, `TransactionDetailFactory`, `AccountFactory`,
+  `PendingImportFactory`, `ImportRowFactory`, `TransactionDetailFactory`,
+  `ScheduledTransactionFactory`, `AccountFactory`,
   `PlanDetailFactory`. Extend a factory rather than constructing these by hand in a test.
 - `tests/helpers/statements.py` holds the bank statement builders and, run as a script,
   regenerates the binary fixtures under `tests/assets/{parsers,bbva,sabadell,cobee}`.
@@ -218,6 +227,9 @@ is almost always waiting for a fixed interval, not working. Measure before you a
   with `tests.helpers.store.upsert` and `Store.log(..., at=...)` after one empty `Store.sync` so
   `last_sync` is set (the `store` fixture in `tests/web/views/test_home.py`), or through
   `Store.sync` with the `ynab_api` stub answering (`serve()` in `test_networth.py`).
+- `statement_day` (`tests/web/conftest.py`, autouse) pins `clock.today()` to 2026-06-01: which
+  year a Sabadell row is of, and which rows are scheduled, would change with the calendar. Ask
+  for it to write a row after today, never `dt.date.today()`.
 - `nicegui.testing.user_plugin` is loaded in the root conftest and `pytest-asyncio` runs with
   `asyncio_mode = "auto"`: web tests are plain `async def` functions.
 - Never give an element a class named `xs`, `sm`, `md`, `lg` or `xl`: Quasar hides those

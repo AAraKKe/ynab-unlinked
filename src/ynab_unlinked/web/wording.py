@@ -6,7 +6,6 @@ imports another one for its wording.
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 from typing import Any, Literal
 
@@ -16,6 +15,7 @@ from ynab_unlinked.config import ImportedFiles
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import ExcludedRow
 from ynab_unlinked.text import plural
+from ynab_unlinked.text import short_date as short_date  # the views take their words from here
 from ynab_unlinked.ynab_api.errors import Failure, classify
 
 COPY_TITLE = "Copying your budget from YNAB"
@@ -48,12 +48,6 @@ VERSUS_YNAB = (
 """What the info button next to income and spending figures says (Home, Cash flow, Spending)."""
 
 _NUMBER = re.compile(r"\d{4,}")
-
-
-def short_date(day: dt.date, today: dt.date) -> str:
-    """ "29 Oct", with the year only when it is not this one ("30 Dec 2025")."""
-    text = f"{day.day} {day:%b}"
-    return text if day.year == today.year else f"{text} {day.year}"
 
 
 def human_size(size: int) -> str:

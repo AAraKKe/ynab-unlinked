@@ -170,21 +170,31 @@ the two buttons of the success card sit one over the other, as wide as the card.
    dimmed with a grey "already in YNAB", or "matched in YNAB" for a row YNAB matched with a
    reconciled transaction entered by hand; new rows with a green "new" and a ghost "Leave
    out"; rows left out crossed out with "Include again". A row with the amount of a
-   transaction entered by hand that YNAB matched with an import nobody can name gets an
+   transaction entered by hand that YNAB matched with an import nobody can name, or of one
+   scheduled in YNAB for another day, gets an
    amber "may be in YNAB", a line under its payee naming that transaction ("Same amount as
-   Maya Mobile on 17/10/2026 in YNAB") and two ghost buttons, "Import anyway" and "Leave
-   out"; it is not sent until one is chosen. Leaving a row out is saved on this computer at
+   Maya Mobile on 17/10/2026 in YNAB", "Same amount as Rent, scheduled for 04/06/2026 in
+   YNAB") and two ghost buttons, "Import anyway" ("Schedule anyway" on a row after today) and
+   "Leave out", on a line of their own on a phone; it is not sent until one is chosen. Leaving a row out is saved on this computer at
    once (toast, no dialog) and later imports of the same statement show it crossed out
    without asking. A summary bar sticks to the bottom: "29 new transactions in 3 accounts",
-   "1 to check" in amber, and the button "Import 29 transactions". Options: import as
+   "1 to check" in amber, and the button "Import 29 transactions". A row dated after today has
+   the accent tag "schedule for 5 Jan" and is counted apart, as "1 to schedule" next to the new
+   ones and in the button ("Import 29 and schedule 1"): scheduling is the default, "Leave out"
+   the way not to. One YNAB has scheduled already is dimmed with a grey "already scheduled",
+   hidden with the rows that are not sent, and names the scheduled transaction under its payee
+   when that one is called something else. Options: import as
    cleared (default) or reconciled. The Files step shows the same legend and tags in a
    file's body, and "n to check" on its row and in its footer. A row two files have for
    the same account is new in both and counted once in the totals: it goes with the first
    file, and Done counts it among the rows already there for the second.
 3. **Done**. Per file progress bars that fill as YNAB answers ("2 created · YNAB did not
-   take 1" in amber), then a success card: created count, how many YNAB did not take ("see
-   below"), and two buttons: "Reconcile these accounts" and "Import more". When YNAB took
-   nothing and refused some, the card has an amber warning sign instead of the green check.
+   take 1" in amber, "2 created · 1 scheduled"); what went wrong is in red under the bar, with
+   the reason YNAB gives, for the file or for each row that could not be scheduled (then a muted
+   line says importing the file again is safe). Then a success card: created count and how many
+   were scheduled ("2 transactions imported, 1 scheduled"), how many YNAB did not take ("see
+   below"), and two buttons: "Reconcile these accounts" and "Import more". When
+   nothing that was sent went in, the card has an amber warning sign instead of the green check.
    Under it, when YNAB refused rows, an amber tinted card "YNAB did not take 2 rows": one
    lede says the user asked for them, yul sent them, and YNAB answered they were imported
    before, which usually happens when a transaction was imported and then deleted in YNAB, so it

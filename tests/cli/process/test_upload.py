@@ -234,7 +234,10 @@ def test_an_import_is_noted_in_the_activity_log_the_app_reads(
                 "payee": BAKERY["payee"],
             }
         ],
+        "scheduled": [],
+        "unscheduled": [],
         "skipped": 0,
+        "already_scheduled": 0,
         "repeated": 0,
         "matched": 0,
         "excluded": 0,

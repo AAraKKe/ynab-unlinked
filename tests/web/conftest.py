@@ -1,4 +1,5 @@
 import asyncio
+import datetime as dt
 import gc
 import os
 from collections.abc import AsyncIterator
@@ -17,6 +18,7 @@ from tests.helpers.web import (
     fresh_nicegui,
 )
 from tests.helpers.ynab_api import YnabClientStub
+from ynab_unlinked import clock
 from ynab_unlinked.__about__ import __version__
 from ynab_unlinked.web import app as web_app
 from ynab_unlinked.web import state as web_state
@@ -51,6 +53,17 @@ def no_newer_yul(monkeypatch: pytest.MonkeyPatch) -> None:
     to be the latest. A test about an update patches `web_update.latest_version` again."""
     monkeypatch.setattr(web_update, "_updates", None)
     monkeypatch.setattr(web_update, "latest_version", lambda: __version__)
+
+
+@pytest.fixture(autouse=True)
+def statement_day(monkeypatch: pytest.MonkeyPatch) -> dt.date:
+    """Today for the dates of a statement (`clock.today`), after every row of the assets.
+
+    It says which year a Sabadell row is of and which rows are scheduled instead of created,
+    so with the real day a test would change with the calendar."""
+    day = dt.date(2026, 6, 1)
+    monkeypatch.setattr(clock, "today", lambda: day)
+    return day
 
 
 @pytest.fixture

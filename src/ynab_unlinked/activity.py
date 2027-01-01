@@ -35,6 +35,18 @@ def _open_store(done: str = YNAB_UPDATED) -> Store | None:
         return None
 
 
+def budget_copy() -> Store | None:
+    """The budget copy a command keeps up to date, None when it cannot be opened.
+
+    Says nothing on screen: the `log_*` call after the command warns about the same file.
+    """
+    try:
+        return Store(store_path())
+    except Exception as error:
+        logger.warning("The budget copy could not be opened: %s", error)
+        return None
+
+
 def _write(
     store: Store,
     budget_id: str,

@@ -13,6 +13,7 @@ from ynab import (
     PayeeCategorization,
     PlanDetail,
     PlanSummary,
+    ScheduledTransactionDetail,
     SubTransaction,
     TransactionClearedStatus,
     TransactionDetail,
@@ -113,6 +114,25 @@ class TransactionDetailFactory(Factory):
     payee_name = "Mercadona"
     payee_id = None
     import_id = None
+    subtransactions = factory.LazyFunction(list)
+
+
+class ScheduledTransactionFactory(Factory):
+    """A one-off scheduled transaction as YNAB lists it. `amount` in milliunits."""
+
+    class Meta:
+        model = ScheduledTransactionDetail
+
+    id = factory.Sequence(lambda n: uuid.UUID(int=500 + n))
+    date_next = DEFAULT_DATE
+    date_first = factory.SelfAttribute("date_next")
+    frequency = "never"
+    amount = -10000
+    account_id = uuid.UUID(int=10)
+    account_name = "Checking"
+    transfer_account_id = None
+    payee_name = "Landlord"
+    deleted = False
     subtransactions = factory.LazyFunction(list)
 
 

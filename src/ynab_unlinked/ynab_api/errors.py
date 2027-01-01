@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 from urllib3.exceptions import HTTPError, MaxRetryError, NewConnectionError
 from urllib3.exceptions import TimeoutError as RequestTimeout
@@ -26,6 +28,20 @@ def api_reason(error: ApiException) -> str | None:
     """The HTTP reason phrase YNAB answered with, if any."""
     reason = getattr(error, "reason", None)
     return reason if isinstance(reason, str) else None
+
+
+def api_detail(error: ApiException) -> str | None:
+    """What YNAB says is wrong, from the body of its answer (`{"error": {"detail": ...}}`).
+
+    "date must not be in the future" says what the status ("Bad Request") does not. None when
+    the body is not YNAB's: an error page of a proxy on the way.
+    """
+    try:
+        body: Any = json.loads(getattr(error, "body", None) or "")
+        detail = body["error"]["detail"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    return detail if isinstance(detail, str) and detail else None
 
 
 def timed_out(error: BaseException) -> bool:
@@ -54,6 +70,7 @@ class Classified:
     failure: Failure
     status: int | None = None
     reason: str | None = None
+    """What is wrong: YNAB's own explanation, or the HTTP reason phrase without one."""
 
 
 def classify(error: BaseException) -> Classified:
@@ -61,7 +78,7 @@ def classify(error: BaseException) -> Classified:
     if timed_out(error):
         return Classified(Failure.TIMED_OUT)
     if isinstance(error, ApiException) and (status := api_status(error)):
-        return Classified(Failure.STATUS, status, api_reason(error))
+        return Classified(Failure.STATUS, status, api_detail(error) or api_reason(error))
     # The SDK reports a failed TLS handshake as an ApiException with no status
     if isinstance(error, YNAB_ERRORS):
         return Classified(Failure.UNREACHABLE)

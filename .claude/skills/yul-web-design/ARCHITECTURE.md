@@ -88,15 +88,18 @@ implementation built on `display.process`; the web passes one that updates the p
 ```python
 class RowStatus(StrEnum):
     NEW            # sent on commit
+    SCHEDULE       # dated after today: a scheduled transaction on that date, on commit
+    SCHEDULED      # a scheduled transaction in YNAB has its date and amount: never sent
     IN_YNAB        # YNAB holds its import id (or the legacy id)
     MATCHED        # YNAB holds it only through a match onto a reconciled transaction
     MAYBE_IN_YNAB  # has a `twin` and the user has not decided: not sent
     EXCLUDED       # in the store's registry of rows left out: never sent
 
 @dataclass(frozen=True)
-class Twin:                       # the hand entered transaction a row may already be
-    date: dt.date
+class Twin:                       # the transaction in YNAB a row may already be: entered by
+    date: dt.date                 # hand and matched, or a scheduled one (its next date)
     payee: str
+    scheduled: bool = False
 
 @dataclass(frozen=True)
 class ImportRow:
@@ -105,10 +108,13 @@ class ImportRow:
     already_imported: bool        # IN_YNAB or MATCHED
     matched: bool = False
     excluded: bool = False
+    future: bool = False          # dated after clock.today() when the plan was built
+    scheduled: Twin | None = None # the scheduled transaction it is (SCHEDULED)
     twin: Twin | None = None
     anyway: bool = False          # sent although it has a twin, for this plan only
     @property
-    def status(self) -> RowStatus: ...    # already_imported, then excluded, then the twin
+    def status(self) -> RowStatus: ...    # already_imported, excluded, scheduled,
+                                           # the twin, then future
 
 @dataclass(frozen=True)
 class ImportPlan:
@@ -120,6 +126,10 @@ class ImportPlan:
     @property
     def new_rows(self) -> tuple[ImportRow, ...]: ...     # status NEW only
     @property
+    def rows_to_schedule(self) -> tuple[ImportRow, ...]: ...   # status SCHEDULE only
+    @property
+    def unsent(self) -> tuple[ImportRow, ...]: ...       # both: what YNAB does not have yet
+    @property
     def already_imported_count(self) -> int: ...         # IN_YNAB + MATCHED
     def with_status(self, status: RowStatus) -> tuple[ImportRow, ...]: ...
     def include(self, import_ids: Collection[str]) -> ImportPlan: ...  # excluded=False
@@ -127,11 +137,18 @@ class ImportPlan:
     def send_anyway(self, import_ids: Collection[str]) -> ImportPlan: ...  # anyway=True
 
 @dataclass(frozen=True)
+class Unscheduled:
+    row: ImportRow
+    error: Exception              # worded by each frontend (ynab_api.errors.classify)
+
+@dataclass(frozen=True)
 class ImportResult:
-    created: int
+    created: int                          # transactions, the scheduled ones aside
     refused: tuple[ImportRow, ...] = ()   # sent, and YNAB did not take them (below)
     repeated: tuple[ImportRow, ...] = ()  # new, not sent: an earlier file of the import
                                           # sent them to the account (rows_to_send)
+    scheduled: tuple[ImportRow, ...] = ()
+    unscheduled: tuple[Unscheduled, ...] = ()
 
 IMPORT_BUFFER_DAYS = 15     # also the `yul load --buffer` default and YnabUnlinkedContext's
 MATCH_WINDOW_DAYS = 10      # how far apart YNAB matches an import with a hand entered one
@@ -153,6 +170,19 @@ def build_import_plan(
     # within MATCH_WINDOW_DAYS of it, gets it as its `twin` (MAYBE_IN_YNAB, not sent). One
     # row per transaction, the closest in date. It is the only amount and date heuristic,
     # and it never decides alone: the user sends the row anyway or leaves it out.
+    # A row after today (`clock.today()`, the one day a statement is compared with: the
+    # computer's, which YNAB never finds in the future) is SCHEDULE: POST /transactions refuses
+    # a whole request for one such date. YNAB gives scheduled transactions no import id, so the
+    # waiting ones (`Client.scheduled_transactions`, read when some row is not held) are told by
+    # account, amount and next date. A transfer is listed once, from the account the money
+    # leaves, and counts for the other with the sign turned:
+    #   - same day and amount: SCHEDULED, one row per scheduled transaction. For a row of today
+    #     or before too: YNAB enters one only when the budget is opened from its day on, and
+    #     does not match an import with one it has not entered. Entered, it has no import id:
+    #     the row is NEW, sent, and YNAB matches the two.
+    #   - same amount, a one-off within MATCH_WINDOW_DAYS: `twin` (MAYBE_IN_YNAB). A recurring
+    #     one only for a row after today, and then also when its next date comes before the row
+    #     (the row may be a later time of it).
     # An empty `transactions` returns a plan with no rows without calling YNAB.
 
 def file_digest(input_file: Path) -> str            # SHA-256 of the bytes
@@ -163,14 +193,17 @@ def unique_files(files: Sequence[Path]) -> tuple[list[Path], list[tuple[Path, Pa
     # in one batch would only be rejected once the first is in, so both frontends drop it.
 
 def rows_to_send(plan: ImportPlan, earlier: Sequence[ImportPlan] = ()) -> tuple[ImportRow, ...]
-    # plan.new_rows without the ones a plan of `earlier` with the same account has as new:
+    # plan.unsent without the ones a plan of `earlier` with the same account has unsent:
     # the rule of an import of several files, one for both frontends. Every plan is built
     # before anything is sent, so two exports that overlap (not byte identical, which
     # `unique_files` drops) both have the shared rows as new; sent again with the second
     # file, YNAB answers them as duplicates of the ones it just created and they would be
     # called refused. `earlier` are the plans committed so far (a file that failed is not
     # one of them), or, to count before anything is sent, the plans before this one. A row
-    # the first file sent and YNAB refused is so reported once, by that file.
+    # the first file sent and YNAB refused, or could not schedule, is so reported once, by
+    # that file.
+
+def send_count(rows: Sequence[ImportRow]) -> tuple[int, int]   # (created, scheduled) by a commit
 
 def commit_import_plan(
     client: Client, budget_id: str, plan: ImportPlan, cleared: TransactionClearedStatus,
@@ -191,6 +224,12 @@ def commit_import_plan(
     # leave a row out and points at the app. Nothing is left out without the user.
     # the transactions go to `store.save_transactions` at once, so a match made in YNAB
     # before the next sync can still be named. A store that fails only warns on `progress`.
+    # The SCHEDULE rows go last, one POST each (`Client.schedule_transaction`, frequency never;
+    # "as reconciled" does not apply to them); one whose day has come since the plan was built
+    # is created with the others. If creating raises, nothing was written. After that nothing
+    # raises: a row that fails is in `unscheduled` with its error, the others are still tried
+    # when YNAB answered and not when it could not be reached. The file then counts as not
+    # finished: it is not offered for removal, and `yul load` exits with 1.
     # A plan with nothing to send returns ImportResult(0) without calling YNAB.
 
 def import_entry(
@@ -241,11 +280,14 @@ def reconciliation_overview(
 
 def reconcile(
     client: Client, budget_id: str, transaction_ids: Sequence[str],
-    progress: Progress = NullProgress(),
+    store: Store | None, progress: Progress = NullProgress(),
 ) -> None
     # Client.update_transactions(budget_id, ids, RECONCILED) sends only {id, cleared}: an
     # account id read earlier could be stale and move the transaction back. YNAB is not
-    # called when there are no ids
+    # called when there are no ids.
+    # What YNAB answers goes to `store.save_transactions` at once, ahead of the sync: YNAB
+    # leaves a split adding up to zero out of every later delta (see `Store.sync`). A store that fails only
+    # warns on `progress`. `store` has no default: None is for a copy that cannot be opened
 ```
 
 `cli/commands/reconcile.py` and the Textual app keep working on top of these. The two
@@ -606,6 +648,9 @@ class Store:
         # in YNAB's order, deleted skipped), gives every row the current name of its payee
         # (client.payees) and category, stores the
         # new server_knowledge (never a lower one than stored), all in one SQLite transaction.
+        # YNAB leaves every change to a split adding up to zero out of the deltas (its delete
+        # does come), so with a delta the ones not reconciled in the copy are asked for in one
+        # client.transactions(since_date=the oldest); only those that differ count as changes.
         # A 409 on a delta forgets the budget's rows and knowledge and redoes a full fetch once.
         # Then runs the ghost repair and reports it in ghosts_removed: a match approved in
         # YNAB hides the imported row (404) without a delta tombstone, so the rows that share
@@ -638,7 +683,8 @@ class Store:
     def import_ids(self, budget_id: str, transaction_ids: Iterable[str]) -> dict[str, str]
         # id -> import id of those transactions, deleted and ghost rows included
     def save_transactions(self, budget_id: str, transactions: Sequence[TransactionDetail]) -> None
-        # what an import just created, ahead of the sync; the server knowledge does not move
+        # what an import just created or a reconcile changed, ahead of the sync; the server
+        # knowledge does not move
     def exclude(self, budget_id: str, row: ExcludedRow) -> None      # replaces the same key
     def include(self, budget_id: str, account_id: str, import_id: str) -> bool  # False: not there
     def excluded(self, budget_id: str, account_id: str | None = None) -> list[ExcludedRow]
@@ -667,7 +713,9 @@ class DailyAmounts:
 activity; the caller decides what is worth an entry. The schema steps are
 `store/migrations/NNNN_*.sql`, one file each, applied in order (`store.migrations.MIGRATIONS`).
 
-`ynab_api.Client` gains `transactions_delta(budget_id, server_knowledge) -> tuple[list[TransactionDetail], int]`
+`ynab_api.Client` has `scheduled_transactions(budget_id) -> list[ScheduledTransactionDetail]`
+(deleted left out) and `schedule_transaction(budget_id, account_id, transaction)` for 2.2, and
+`transactions_delta(budget_id, server_knowledge) -> tuple[list[TransactionDetail], int]`
 and `transactions_with_knowledge(budget_id, since_date=None) -> tuple[list[TransactionDetail], int]`,
 and `transaction_exists(budget_id, transaction_id) -> bool` (False on a 404, other errors raise),
 and `categories(budget_id) -> list[CategoryGroupWithCategories]` (GET /categories, every sync),
@@ -1044,7 +1092,8 @@ web/
                        the Plan's figures
   wording.py           pure (no NiceGUI): plural (re-exported from ynab_unlinked.text),
                        short_date, human_size, budget_caption,
-                       ynab_error_message on classify (a timeout reads YNAB_TIMED_OUT, also
+                       ynab_error_message on classify (an error status reads as YNAB's own
+                       `detail` when it gives one, else the HTTP reason; a timeout reads YNAB_TIMED_OUT, also
                        the sync chip's error; only YNAB_ERRORS blame YNAB, anything else is
                        UNEXPECTED), copy_error_message, copy_line, COPY_*, IMPORT_FAILED
   ynab.py              fetch_budgets(token), load_budget(client, id) -> Budget,
@@ -1140,9 +1189,11 @@ web/
     import_/           /import      Files -> Review -> Done on core.detect and core.importing
       data.py          Status, ImportFile, same_file, mark_repeated, take_candidate,
                        forget_gone_account, account_label, problem_text, option_choices, read_file,
-                       chosen_accounts, done_summary, refused_title, refused_lede, left_out_count,
-                       held_count, send_counts (rows each ready file sends: rows_to_send),
-                       excluded_row, STATUS_LABELS, STATUS_MEANINGS, statuses_shown, twin_note
+                       chosen_accounts, Totals, done_summary, refused_title, refused_lede, left_out_count,
+                       held_count, scheduled_count, send_counts ((created, scheduled) by each
+                       ready file: rows_to_send), send_totals, import_label, excluded_row,
+                       STATUS_LABELS, STATUS_MEANINGS, status_tag, statuses_shown, twin_note,
+                       scheduled_note, unscheduled_note
       view.py          ImportFlow (lifecycle, detection, the three steps, leave out / include /
                        import anyway, commit and log) and the view
       rows.py          draw_row(flow, item): a file row of step Files and its body
@@ -1150,7 +1201,8 @@ web/
                        actions=None), RowActions, transactions_table, row_cells(transaction,
                        formatter, note=None) (the date, payee and amount cells of a row)
       cards.py         files_footer, review_footer, review_card,
-                       progress_card(item, account_name, sending) -> Progress, done_card
+                       progress_card(item, account_name, sending) -> Progress,
+                       done_card(totals, on_more)
       refused.py       RefusedFile, RefusedCard: the rows YNAB did not take, under the Done
                        card, with "Don't import again" and its undo
       removal.py       offer_removal(files, box): removing the imported files from this
@@ -1481,7 +1533,7 @@ that number in the message and shows `file` in mono.
 
 | kind | message | details |
 |---|---|---|
-| `import` | `Imported {plural(created, "transaction")} to {account_name} from {file}`, plus ` · YNAB did not take {refused}` when YNAB refused rows and ` · {excluded} left out` when excluded > 0 (`text.import_message`, built by `core.importing.import_entry`) | `loader` (config key), `account_id`, `account_name`, `file`, `created`, `duplicates` (how many YNAB refused), `refused` (those rows: `[{import_id, date (ISO), amount (milliunits), payee}]`; missing on entries written before it was added), `skipped` (already in YNAB, matched included), `repeated` (new rows not sent because an earlier file of the same import sent them; missing on entries written before it was added), `matched`, `excluded`, `held` (may be in YNAB, not sent) |
+| `import` | `Imported {plural(created, "transaction")} to {account_name} from {file}`, plus ` · {n} scheduled`, ` · {n} could not be scheduled`, ` · YNAB did not take {refused}` when YNAB refused rows and ` · {excluded} left out` when excluded > 0 (`text.import_message`, built by `core.importing.import_entry`) | `loader` (config key), `account_id`, `account_name`, `file`, `created`, `duplicates` (how many YNAB refused), `refused` (those rows: `[{import_id, date (ISO), amount (milliunits), payee}]`; missing on entries written before it was added), `scheduled` and `unscheduled` (the rows scheduled and the ones that failed, as `refused`), `already_scheduled` (how many YNAB had scheduled; these three missing on entries written before they were added), `skipped` (already in YNAB, matched included), `repeated` (new rows not sent because an earlier file of the same import sent them; missing on entries written before it was added), `matched`, `excluded`, `held` (may be in YNAB, not sent) |
 | `exclude` | `Left {payee} ({amount}, {date}) out of imports to {account_name}` | `account_id`, `account_name`, `import_id`, `date` (ISO), `amount` (milliunits), `payee` |
 | `include` | `Included {payee} ({amount}, {date}) in imports to {account_name} again` | as `exclude` |
 | `reconcile` | `Reconciled {count} transactions in {n} accounts` | `count`, `accounts: [{id, name, count}]` |
@@ -1715,8 +1767,10 @@ their index in the plan, so the markers below keep their numbers whatever is hid
 choice is the browser preference `yul.import_show_all`.
 
 Done: a file's card shows `commit-refused-{file key}` ("YNAB did not take N") next to what it
-created; the Done card has `done-alert` in place of the check when YNAB took nothing and
-refused some. The rows YNAB refused are in `refused` (`views/import_/refused.py`,
+created, and `commit-scheduled-{file key}`; `commit-error-{file key}` (why the file failed) and
+`commit-unscheduled-{file key}-{index}` (a row not scheduled and why) are lines under its bar.
+The Done card has `done-alert` in place of the check when something was sent and nothing went in
+(`Totals.nothing_went_in`). The rows YNAB refused are in `refused` (`views/import_/refused.py`,
 `RefusedCard`), under the Done card: `refused-title`, `refused-why`, `refused-file-{file
 key}` (bank, account, file), `refused-amount-{file key}-{index}` (index in that file's
 `ImportResult.refused`; a row two files share is under the first only, `rows_to_send`),
@@ -1734,9 +1788,12 @@ dialog is `removal-dialog` with `removal-file-{index}` (a path), `removal-not-fo
 `removal-remember` (the checkbox, only when the setting is to ask), `removal-keep` and
 `removal-remove`. Settings › Data & privacy has `imported-files-{ask|remove|keep}`.
 
-Review rows: `row-status-{file key}-{index}` (new, may be in YNAB, already in YNAB, matched in
-YNAB, left out; every one a pill), `row-amount-{file key}-{index}` (`components.amount`),
-`leave-out-{file key}-{index}` on a new row,
+Review rows: `row-status-{file key}-{index}` (new, schedule for a date, may be in YNAB, already
+scheduled, already in YNAB, matched in YNAB, left out; every one a pill), `row-amount-{file key}-{index}` (`components.amount`),
+`leave-out-{file key}-{index}` on a new row or one to schedule,
+`row-scheduled-{file key}-{index}` (the scheduled transaction a row is, when its payee is another),
+`schedule-{file key}`, `files-schedule` and `files-scheduled` (Files), `review-schedule-{file key}`
+and `review-schedule` (Review) when rows are to be scheduled or are already,
 `include-{file key}-{index}` on a row left out, `review-left-out-{file key}` and
 `review-left-out` (footer) when rows are left out. A row that may be in YNAB has
 `row-twin-{file key}-{index}` (the transaction it looks like), `import-anyway-{file key}-{index}`
