@@ -16,6 +16,7 @@ from ynab import (
 from tests.factories import (
     CategoryFactory,
     CategoryGroupFactory,
+    PayeeFactory,
     SubTransactionFactory,
     TransactionDetailFactory,
 )
@@ -29,6 +30,7 @@ CHECKING = uuid.UUID(int=1)
 CASH_CARD = uuid.UUID(int=3)
 RENT = uuid.UUID(int=11)
 INCOME = uuid.UUID(int=12)
+SHOP = uuid.UUID(int=21)
 
 
 @pytest.fixture
@@ -259,6 +261,71 @@ def test_categories_are_replaced_on_every_sync(store: Store, client: Client, yna
     store.sync(client, BUDGET_ID)
 
     assert [category.name for category in store.categories(BUDGET_ID)] == ["Housing"]
+
+
+def names(store: Store) -> list[tuple[str | None, str | None]]:
+    return [(line.payee_name, line.category_name) for line in store.lines(BUDGET_ID)]
+
+
+def rename_category(ynab_api: YnabClientStub, name: str) -> None:
+    ynab_api.api("categories").get_categories.return_value = CategoriesResponse(
+        data=CategoriesResponseData(
+            category_groups=[
+                CategoryGroupFactory(categories=[CategoryFactory(id=RENT, name=name)])
+            ],
+            server_knowledge=2,
+        )
+    )
+
+
+def test_a_rename_in_ynab_reaches_transactions_no_delta_brings(
+    store: Store, client: Client, ynab_api: YnabClientStub
+):
+    """YNAB does not count a rename as a change of the transactions that show the name."""
+    bought = TransactionDetailFactory(
+        id="a", payee_id=SHOP, payee_name="Coffe", category_id=RENT, category_name="Rent"
+    )
+    split = TransactionDetailFactory(
+        id="b",
+        payee_name="Employer",
+        category_id=uuid.UUID(int=99),
+        category_name="Split",
+        subtransactions=[
+            SubTransactionFactory(
+                payee_id=SHOP, payee_name="Coffe", category_id=RENT, category_name="Rent"
+            )
+        ],
+    )
+    serve(ynab_api, ([bought, split], 10), ([], 11), ([], 12))
+    ynab_api.answer_payees(PayeeFactory(id=SHOP, name="Coffe"))
+    rename_category(ynab_api, "Rent")
+    first = store.sync(client, BUDGET_ID)
+    assert (first.renamed, names(store)) == (0, [("Coffe", "Rent"), ("Coffe", "Rent")])
+
+    ynab_api.answer_payees(PayeeFactory(id=SHOP, name="Coffee"))
+    rename_category(ynab_api, "Housing")
+    second = store.sync(client, BUDGET_ID)
+
+    assert names(store) == [("Coffee", "Housing"), ("Coffee", "Housing")]
+    # A split's own category and a payee YNAB did not list keep the name they came with
+    stored = {t.id: (t.payee_name, t.category_name) for t in store.transactions(BUDGET_ID)}
+    assert stored["b"] == ("Employer", "Split")
+    assert (second.transactions_changed, second.renamed, second.changed) == (0, 2, True)
+    third = store.sync(client, BUDGET_ID)
+    assert (third.renamed, third.changed) == (0, False)
+
+
+def test_a_rename_stays_in_its_budget(store: Store, client: Client, ynab_api: YnabClientStub):
+    row = TransactionDetailFactory(payee_id=SHOP, payee_name="Coffe")
+    serve(ynab_api, ([row], 10), ([row], 10))
+    ynab_api.answer_payees(PayeeFactory(id=SHOP, name="Coffe"))
+    store.sync(client, "budget-2")
+
+    ynab_api.answer_payees(PayeeFactory(id=SHOP, name="Coffee"))
+    store.sync(client, BUDGET_ID)
+
+    assert [t.payee_name for t in store.transactions("budget-2")] == ["Coffe"]
+    assert [t.payee_name for t in store.transactions(BUDGET_ID)] == ["Coffee"]
 
 
 def test_a_store_of_schema_5_syncs_everything_again_to_fill_the_new_data(tmp_path: Path):

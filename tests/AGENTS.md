@@ -164,6 +164,7 @@ a regression being pinned, a workaround. Test names carry the intent; keep them 
   today. `answer_scheduled(*scheduled)` is what YNAB has scheduled (nothing by default),
   `scheduled_payees()` what was scheduled, `fail_scheduling(fail)` makes it fail by payee, and
   `ynab_error(detail)` is YNAB refusing a request with the reason it gives.
+  `ynab_api.answer_payees(*payees)` sets the payees YNAB lists, none by default.
   `load_entity` registers a stub
   entity as `yul load test`; `today` freezes time to 2025-05-15.
 - `tests/factories.py` builds domain and SDK objects: `TransactionFactory`,

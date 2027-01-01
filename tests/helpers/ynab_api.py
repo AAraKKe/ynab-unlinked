@@ -15,6 +15,9 @@ from ynab import (
     MonthSummariesResponse,
     MonthSummariesResponseData,
     PatchTransactionsWrapper,
+    Payee,
+    PayeesResponse,
+    PayeesResponseData,
     PostScheduledTransactionWrapper,
     PostTransactionsWrapper,
     SaveTransactionsResponse,
@@ -67,6 +70,10 @@ class YnabClientStub(Client):
                 # Every sync reads the categories: a budget without any unless a test says so
                 registered_mock.get_categories.return_value = CategoriesResponse(
                     data=CategoriesResponseData(category_groups=[], server_knowledge=0)
+                )
+            if api_name == "payees":
+                registered_mock.get_payees.return_value = PayeesResponse(
+                    data=PayeesResponseData(payees=[], server_knowledge=0)
                 )
             if api_name == "months":
                 registered_mock.get_plan_months.return_value = MonthSummariesResponse(
@@ -208,6 +215,12 @@ class YnabClientStub(Client):
 
         api.get_transactions.side_effect = listing
         api.update_transactions.side_effect = update
+
+    def answer_payees(self, *payees: Payee) -> None:
+        """The payees of the budget YNAB lists: none unless a test says so."""
+        self.api("payees").get_payees.return_value = PayeesResponse(
+            data=PayeesResponseData(payees=list(payees), server_knowledge=0)
+        )
 
     def accounts(self) -> MagicMock:
         return self.registry.get("accounts")

@@ -35,8 +35,8 @@ def client(ynab_api: YnabClientStub) -> Client:
 
 
 def test_api_rejects_an_unknown_name():
-    with pytest.raises(ValueError, match="'payees' is not supported"):
-        Client(api_key="an-api-key").api("payees")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="'nothing' is not supported"):
+        Client(api_key="an-api-key").api("nothing")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -73,6 +73,14 @@ def test_api_rejects_an_unknown_name():
             (BUDGET_ID,),
             {},
             id="accounts reads the accounts of a budget",
+        ),
+        pytest.param(
+            lambda c: c.payees(BUDGET_ID),
+            "payees",
+            "get_payees",
+            (BUDGET_ID,),
+            {},
+            id="payees reads the payees of a budget",
         ),
     ],
 )

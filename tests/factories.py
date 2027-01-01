@@ -9,6 +9,8 @@ from ynab import (
     Category,
     CategoryGroupWithCategories,
     DateFormat,
+    Payee,
+    PayeeCategorization,
     PlanDetail,
     PlanSummary,
     ScheduledTransactionDetail,
@@ -132,6 +134,20 @@ class ScheduledTransactionFactory(Factory):
     payee_name = "Landlord"
     deleted = False
     subtransactions = factory.LazyFunction(list)
+
+
+class PayeeFactory(Factory):
+    """A payee as YNAB lists it."""
+
+    class Meta:
+        model = Payee
+
+    id = factory.Sequence(lambda n: uuid.UUID(int=2000 + n))
+    name = "Mercadona"
+    deleted = False
+    hidden = False
+    categorization = PayeeCategorization.HISTORY
+    default_category_id = None
 
 
 class SubTransactionFactory(Factory):

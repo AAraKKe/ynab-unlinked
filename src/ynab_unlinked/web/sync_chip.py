@@ -36,7 +36,8 @@ def sync_message(result: SyncResult) -> str:
     count = result.transactions_changed
     if result.full:
         return f"{plural(count, 'transaction')} loaded from YNAB"
-    return f"{plural(count, 'change')} pulled from YNAB"
+    message = f"{plural(count, 'change')} pulled from YNAB"
+    return f"{message} · {result.renamed} renamed" if result.renamed else message
 
 
 def sync_chip(
@@ -80,7 +81,7 @@ def sync_chip(
             notify(f"Sync failed. {ynab_error_message(error)}", "error")
         else:
             notify(sync_message(result), "ok")
-            if result.full or result.transactions_changed:
+            if result.changed:
                 refresh_view()
         refresh()
 

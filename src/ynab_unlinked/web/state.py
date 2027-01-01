@@ -263,7 +263,7 @@ class AppState:
         self.sync_error = None
         self.last_sync = await run.io_bound(lambda: self.store.last_sync(config.budget.id))
         # A sync that brought nothing is not worth a line in the feed (one runs at every start)
-        if result.full or result.transactions_changed or result.ghosts_removed:
+        if result.changed:
             changes = result.transactions_changed
             ghosts = result.ghosts_removed
             message = f"Synced · {plural(changes, 'change')} from YNAB"
@@ -271,6 +271,9 @@ class AppState:
             if ghosts:
                 message += f" · {ghosts} stale removed"
                 details["ghosts"] = ghosts
+            if result.renamed:
+                message += f" · {result.renamed} renamed"
+                details["renamed"] = result.renamed
             await run.io_bound(self.store.log, config.budget.id, "sync", message, details)
             self.data_version += 1
         return result
