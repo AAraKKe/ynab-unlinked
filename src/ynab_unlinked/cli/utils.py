@@ -7,6 +7,7 @@ from rich.style import Style
 from rich.table import Column, Table
 from rich.text import Text
 
+from ynab_unlinked import clock
 from ynab_unlinked.cli.display import CliProgress, console, info, process, question
 from ynab_unlinked.config import get_config
 from ynab_unlinked.config.budget import budget_from_plan
@@ -14,18 +15,21 @@ from ynab_unlinked.config.models.v2 import Budget
 from ynab_unlinked.core.importing import ImportRow, RowStatus
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.models import Transaction
-from ynab_unlinked.text import YNAB_TOKEN_URL
+from ynab_unlinked.text import YNAB_TOKEN_URL, short_date
 from ynab_unlinked.ynab_api.client import Client
 
 IMPORT_HELP_MESSAGE = (
     "The table below shows the transactions to be imported to YNAB.\n"
     " - Money coming in has a [green]+[/] and is [green]green[/]; money going out has a -.\n"
     " - The rows tagged [green]new[/] are new transactions to be imported.\n"
+    " - The rows tagged [cyan]schedule[/] are dated after today: YNAB gets them as scheduled "
+    "transactions on that date. One it has already is tagged already scheduled and not sent.\n"
     " - The [gray37]dimmed[/] rows are already in YNAB and will not be sent again.\n"
     " - The [gray37]matched[/] rows were matched in YNAB with a transaction you had entered "
     "by hand: they are there too.\n"
     " - The rows tagged [yellow]may be in YNAB[/] have the same amount as a transaction you "
-    "entered by hand and matched in YNAB: they are not sent until you decide in `yul app`.\n"
+    "entered by hand and matched in YNAB, or scheduled there for a near date: they are not sent "
+    "until you decide in `yul app`.\n"
     " - The [gray37 strike]crossed out[/] rows were left out of imports in `yul app` and are "
     "never sent.\n"
     "YNAB matches every imported transaction against the ones you entered yourself on the same "
@@ -39,6 +43,8 @@ DIMMED = Style(color="gray37")
 _STATUS: dict[RowStatus, tuple[str, Style, Style | None]] = {
     # The tag, its colour, and the style of a row that steps back, as the web app shows them
     RowStatus.NEW: ("new", Style(color="green"), None),
+    RowStatus.SCHEDULE: ("schedule", Style(color="cyan"), None),
+    RowStatus.SCHEDULED: ("already scheduled", DIMMED, DIMMED),
     RowStatus.IN_YNAB: ("in YNAB", DIMMED, DIMMED),
     RowStatus.MATCHED: ("matched in YNAB", DIMMED, DIMMED),
     RowStatus.MAYBE_IN_YNAB: ("may be in YNAB", Style(color="yellow"), None),
@@ -120,12 +126,15 @@ def display_import_table(rows: Sequence[ImportRow], formatter: Formatter):
         Column(header="Date", justify="left", max_width=10),
         Column(header="Payee", justify="left", width=50),
         Column(header="Amount", justify="right", max_width=16),
-        Column(header="Status", justify="left", max_width=16),
+        Column(header="Status", justify="left", max_width=24),
     ]
     table = Table(*columns, title="Transactions to import", box=box.SIMPLE)
 
+    today = clock.today()
     for row in rows:
         status, tag, row_style = _STATUS[row.status]
+        if row.status is RowStatus.SCHEDULE:
+            status = f"schedule for {short_date(row.transaction.date, today)}"
         table.add_row(
             formatter.format_date(row.transaction.date),
             Text(row.transaction.payee),

@@ -6,6 +6,7 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from ynab_unlinked import clock
 from ynab_unlinked.entities import Match
 
 if TYPE_CHECKING:
@@ -147,10 +148,10 @@ class SabadellParser:
         """Move rows dated after today back one year.
 
         A December only statement exported in January is dated in the new year when the
-        year is the current one, which YNAB refuses as future dates (and a forced year
-        would give other import ids than the right one).
+        year is the current one, which would schedule them in YNAB for next December (and a
+        forced year would give other import ids than the right one).
         """
-        latest = (self.today or dt.date.today()) + FUTURE_SLACK
+        latest = (self.today or clock.today()) + FUTURE_SLACK
         return [
             replace(t, date=_previous_year(t.date)) if t.date > latest else t for t in transactions
         ]

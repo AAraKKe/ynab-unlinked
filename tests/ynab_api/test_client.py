@@ -9,7 +9,12 @@ from uuid import UUID
 import pytest
 from ynab import ApiException, TransactionClearedStatus
 
-from tests.factories import PendingImportFactory, TransactionDetailFactory
+from tests.factories import (
+    PendingImportFactory,
+    ScheduledTransactionFactory,
+    TransactionDetailFactory,
+    TransactionFactory,
+)
 from tests.helpers.ynab_api import YnabClientStub
 from ynab_unlinked.cli.cli_errors import ynab_error_message
 from ynab_unlinked.web.wording import YNAB_TIMED_OUT
@@ -190,6 +195,24 @@ def test_create_transactions_sends_the_import_id_the_account_and_the_bank_payee(
     assert created.payee_id is None
     # YNAB keeps imported transactions in the "unapproved" inbox until the user reviews them
     assert created.approved is False
+
+
+def test_schedule_transaction_cuts_a_payee_to_the_length_ynab_accepts(
+    client: Client, ynab_api: YnabClientStub
+):
+    client.schedule_transaction(BUDGET_ID, ACCOUNT_ID, TransactionFactory(payee="X" * 300))
+
+    [(_, payee, _)] = ynab_api.scheduled_payees()
+    assert payee == "X" * 200
+
+
+def test_scheduled_transactions_leaves_out_the_deleted_ones(
+    client: Client, ynab_api: YnabClientStub
+):
+    kept = ScheduledTransactionFactory()
+    ynab_api.answer_scheduled(kept, ScheduledTransactionFactory(deleted=True))
+
+    assert client.scheduled_transactions(BUDGET_ID) == [kept]
 
 
 def test_create_transactions_cuts_a_payee_to_the_length_ynab_accepts(
