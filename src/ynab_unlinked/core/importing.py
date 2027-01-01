@@ -10,13 +10,20 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from ynab import TransactionClearedStatus, TransactionDetail
+from ynab import (
+    ScheduledTransactionDetail,
+    ScheduledTransactionFrequency,
+    TransactionClearedStatus,
+    TransactionDetail,
+)
 
+from ynab_unlinked import clock
 from ynab_unlinked.core.progress import NO_PROGRESS, Progress
 from ynab_unlinked.models import PendingImport, Transaction, assign_import_ids, milliunits
 from ynab_unlinked.store import Store
 from ynab_unlinked.text import import_message
 from ynab_unlinked.ynab_api.client import Client
+from ynab_unlinked.ynab_api.errors import Failure, classify
 
 IMPORT_BUFFER_DAYS = 15
 """Days before the earliest transaction of a file that YNAB is read from to spot the rows it
@@ -30,29 +37,37 @@ same amount."""
 class RowStatus(StrEnum):
     NEW = "new"
     """Sent to YNAB on commit."""
+    SCHEDULE = "schedule"
+    """Dated after today, which YNAB refuses in a transaction: created on commit as a scheduled
+    transaction on its own date."""
+    SCHEDULED = "scheduled"
+    """A scheduled transaction waiting in YNAB has its date and amount: never sent."""
     IN_YNAB = "in_ynab"
     """YNAB holds its import id: never sent again."""
     MATCHED = "matched"
     """Matched in YNAB with a transaction entered by hand that did not take the import id (a
     reconciled one): in YNAB too, never sent again."""
     MAYBE_IN_YNAB = "maybe_in_ynab"
-    """Probably the import behind a match the budget copy has no record of (`ImportRow.twin`):
-    held back until the user sends it anyway or leaves it out."""
+    """Probably the import behind a match the budget copy has no record of, or a transaction
+    scheduled for a day near it (`ImportRow.twin`): held back until the user sends it anyway or
+    leaves it out."""
     EXCLUDED = "excluded"
     """Left out by the user, saved in the store so later runs leave it out too."""
 
 
 @dataclass(frozen=True)
 class Twin:
-    """A transaction entered by hand that YNAB matched with an imported one nobody can name.
+    """A transaction in YNAB with the amount of a row, which may be that row.
 
-    YNAB hides the imported transaction and the budget copy never saw it (it was matched
-    before a sync brought it), so its import id is lost. A row of the same amount around
-    this date is most likely that import.
+    Either one entered by hand that YNAB matched with an imported one nobody can name: YNAB
+    hides the imported transaction and the budget copy never saw it (it was matched before a
+    sync brought it), so its import id is lost. A row of the same amount around this date is
+    most likely that import. Or a `scheduled` one, on its next date.
     """
 
     date: dt.date
     payee: str
+    scheduled: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,6 +79,10 @@ class ImportRow:
     """YNAB holds it only through a match (`RowStatus.MATCHED`); `already_imported` is True."""
     excluded: bool = False
     """In the store's registry of rows left out of imports."""
+    future: bool = False
+    """Dated after the day the plan was built (`RowStatus.SCHEDULE`)."""
+    scheduled: Twin | None = None
+    """The scheduled transaction in YNAB this row is (`RowStatus.SCHEDULED`)."""
     twin: Twin | None = None
     """The transaction in YNAB this row may already be (`RowStatus.MAYBE_IN_YNAB`)."""
     anyway: bool = False
@@ -76,9 +95,11 @@ class ImportRow:
             return RowStatus.MATCHED if self.matched else RowStatus.IN_YNAB
         if self.excluded:
             return RowStatus.EXCLUDED
+        if self.scheduled is not None:
+            return RowStatus.SCHEDULED
         if self.twin is not None and not self.anyway:
             return RowStatus.MAYBE_IN_YNAB
-        return RowStatus.NEW
+        return RowStatus.SCHEDULE if self.future else RowStatus.NEW
 
 
 @dataclass(frozen=True)
@@ -90,7 +111,18 @@ class ImportPlan:
 
     @property
     def new_rows(self) -> tuple[ImportRow, ...]:
+        """The rows a commit creates as transactions."""
         return self.with_status(RowStatus.NEW)
+
+    @property
+    def rows_to_schedule(self) -> tuple[ImportRow, ...]:
+        """The rows a commit creates as scheduled transactions."""
+        return self.with_status(RowStatus.SCHEDULE)
+
+    @property
+    def unsent(self) -> tuple[ImportRow, ...]:
+        """Every row YNAB does not have yet: the new ones and the ones to schedule."""
+        return tuple(row for row in self.rows if row.status in (RowStatus.NEW, RowStatus.SCHEDULE))
 
     @property
     def already_imported_count(self) -> int:
@@ -121,8 +153,17 @@ class ImportPlan:
 
 
 @dataclass(frozen=True)
+class Unscheduled:
+    """A row that could not be scheduled, and why."""
+
+    row: ImportRow
+    error: Exception
+
+
+@dataclass(frozen=True)
 class ImportResult:
     created: int
+    """How many transactions YNAB created, the scheduled ones aside."""
     refused: tuple[ImportRow, ...] = ()
     """The rows sent that YNAB did not take: it already had their import id.
 
@@ -132,28 +173,39 @@ class ImportResult:
     user leaves it out (`Store.exclude`). Both frontends list these rows and offer that.
     """
     repeated: tuple[ImportRow, ...] = ()
-    """The new rows not sent: a file of the same import sent them to the account before
-    this one (`rows_to_send`)."""
+    """The rows not sent: a file of the same import sent them to the account before this one
+    (`rows_to_send`)."""
+    scheduled: tuple[ImportRow, ...] = ()
+    """The rows YNAB took as scheduled transactions."""
+    unscheduled: tuple[Unscheduled, ...] = ()
+    """The rows to schedule that failed. What the rest of the result says did happen."""
 
 
 def rows_to_send(plan: ImportPlan, earlier: Sequence[ImportPlan] = ()) -> tuple[ImportRow, ...]:
-    """The rows a commit of `plan` sends: its new rows, without the ones a file of the same
-    import sent to the account before it. `earlier` are the plans of the import committed
+    """The rows a commit of `plan` sends: its new rows and the ones to schedule, without the
+    ones a file of the same import sent to the account before it. `earlier` are the plans of the import committed
     so far, or, before anything is sent, the ones that come before this one.
 
     Every plan of an import is built before anything is sent, so two exports that overlap
     (not two copies of one file: `unique_files`) both have the shared rows as new. Sent
     again, YNAB answers them as duplicates, since it holds them from the first file, and
     they would be reported as refused (`ImportResult.refused`) although nothing is wrong
-    with them. A row the first file sent and YNAB did refuse is reported once, by that file.
+    with them. A row to schedule would be scheduled twice: YNAB gives those no import id. A row
+    the first file sent and YNAB did not take is reported once, by that file.
     """
     sent = {
         row.import_id
         for other in earlier
         if other.account_id == plan.account_id
-        for row in other.new_rows
+        for row in other.unsent
     }
-    return tuple(row for row in plan.new_rows if row.import_id not in sent)
+    return tuple(row for row in plan.unsent if row.import_id not in sent)
+
+
+def send_count(rows: Sequence[ImportRow]) -> tuple[int, int]:
+    """How many of the rows a commit sends it creates, and how many it schedules."""
+    scheduled = sum(1 for row in rows if row.status is RowStatus.SCHEDULE)
+    return len(rows) - scheduled, scheduled
 
 
 def import_entry(
@@ -169,23 +221,39 @@ def import_entry(
         "file": file,
         "created": result.created,
         "duplicates": len(result.refused),
-        "refused": [
-            {
-                "import_id": row.import_id,
-                "date": row.transaction.date.isoformat(),
-                "amount": milliunits(row.transaction.amount),
-                "payee": row.transaction.payee,
-            }
-            for row in result.refused
-        ],
+        "refused": _logged(result.refused),
+        "scheduled": _logged(result.scheduled),
+        "unscheduled": _logged([failed.row for failed in result.unscheduled]),
         "skipped": plan.already_imported_count,
+        "already_scheduled": len(plan.with_status(RowStatus.SCHEDULED)),
         "repeated": len(result.repeated),
         "matched": len(plan.with_status(RowStatus.MATCHED)),
         "excluded": excluded,
         "held": len(plan.with_status(RowStatus.MAYBE_IN_YNAB)),
     }
-    message = import_message(result.created, account_name, file, excluded, len(result.refused))
+    message = import_message(
+        result.created,
+        account_name,
+        file,
+        excluded,
+        len(result.refused),
+        scheduled=len(result.scheduled),
+        unscheduled=len(result.unscheduled),
+    )
     return message, details
+
+
+def _logged(rows: Sequence[ImportRow]) -> list[dict[str, Any]]:
+    """The rows as an activity entry keeps them."""
+    return [
+        {
+            "import_id": row.import_id,
+            "date": row.transaction.date.isoformat(),
+            "amount": milliunits(row.transaction.amount),
+            "payee": row.transaction.payee,
+        }
+        for row in rows
+    ]
 
 
 def file_digest(input_file: Path) -> str:
@@ -244,6 +312,10 @@ def build_import_plan(
     same amount, dated within `MATCH_WINDOW_DAYS` of it, gets it as its `twin` and is held
     back (`RowStatus.MAYBE_IN_YNAB`); each such transaction is the twin of one row, the
     closest in date.
+
+    A row dated after today is to be scheduled (`RowStatus.SCHEDULE`). YNAB gives scheduled
+    transactions no import id, so the ones it has are told by account, date and amount
+    (`_with_schedules`).
     """
     pending = assign_import_ids(transactions)
     if not pending:
@@ -280,12 +352,18 @@ def build_import_plan(
         and t.matched_transaction_id in pointers - matched_ids.keys()
     ]
     rows = _with_twins(_rows(pending, known_ids, frozenset(matched_ids.values())), unnamed)
+    if not all(row.already_imported for row in rows):
+        progress.start("Reading scheduled transactions...")
+        waiting = _schedules(client.scheduled_transactions(budget_id), account_id)
+        progress.done()
+        rows = _with_schedules(rows, waiting)
     return ImportPlan(entity_name, account_id, input_file, rows).exclude(excluded)
 
 
 def _rows(
     pending: Sequence[PendingImport], known_ids: frozenset[str], matched_ids: frozenset[str]
 ) -> tuple[ImportRow, ...]:
+    today = clock.today()
     rows: list[ImportRow] = []
     for p in pending:
         held = p.import_id in known_ids or p.legacy_import_id in known_ids
@@ -296,6 +374,7 @@ def _rows(
                 import_id=p.import_id,
                 already_imported=held or matched,
                 matched=matched,
+                future=p.transaction.date > today,
             )
         )
     return tuple(rows)
@@ -330,6 +409,102 @@ def _with_twins(
     )
 
 
+@dataclass(frozen=True)
+class _Schedule:
+    """A scheduled transaction of the account of an import, as that account will see it."""
+
+    amount: int
+    recurring: bool
+    twin: Twin
+
+
+def _schedules(scheduled: Sequence[ScheduledTransactionDetail], account_id: str) -> list[_Schedule]:
+    """The ones of the account, transfers into it included: YNAB lists a transfer once, from
+    the account the money leaves, so the payment of a card is there with the other sign."""
+    found: list[_Schedule] = []
+    for s in scheduled:
+        if str(s.account_id) == account_id:
+            amount, payee = s.amount, s.payee_name or ""
+        elif str(s.transfer_account_id) == account_id:
+            amount, payee = -s.amount, f"Transfer : {s.account_name}"
+        else:
+            continue
+        found.append(
+            _Schedule(
+                amount=amount,
+                recurring=s.frequency != ScheduledTransactionFrequency.NEVER.value,
+                twin=Twin(date=s.date_next, payee=payee, scheduled=True),
+            )
+        )
+    return found
+
+
+def _with_schedules(
+    rows: tuple[ImportRow, ...], waiting: Sequence[_Schedule]
+) -> tuple[ImportRow, ...]:
+    """The rows YNAB does not hold, each with the scheduled transaction it is or may be.
+
+    The same amount on the same day is the row (`ImportRow.scheduled`), today and earlier
+    too: YNAB enters a scheduled transaction when the budget is opened from its day on, not on
+    its own, and does not match an import with one it has not entered. Sent then, the row would
+    be there twice. Once entered it is a transaction as any entered by hand, and the next
+    import of the row is matched with it by YNAB. Of two equal rows, one scheduled transaction
+    is the first only.
+
+    The same amount on another day may be the row (`ImportRow.twin`), and the user decides:
+
+    - one left within `MATCH_WINDOW_DAYS`: the bank moved a payment a few days. A recurring
+      one only for a row after today, since one of every week is always near last week's row;
+    - a recurring one that comes before a row after today: the row may be a later time of it.
+    """
+    left = list(waiting)
+    result: list[ImportRow] = []
+    for row in rows:
+        same = None if row.already_imported else _same_day(row, left)
+        if same is not None:
+            left.remove(same)
+            row = replace(row, scheduled=same.twin)
+        result.append(row)
+
+    for index, row in enumerate(result):
+        if row.already_imported or row.scheduled is not None or row.twin is not None:
+            continue
+        near = min(
+            (s for s in waiting if _may_be(row, s, taken=s not in left)),
+            key=lambda s: abs((s.twin.date - row.transaction.date).days),
+            default=None,
+        )
+        if near is None:
+            continue
+        if near in left and not near.recurring:
+            left.remove(near)
+        result[index] = replace(row, twin=near.twin)
+    return tuple(result)
+
+
+def _same_day(row: ImportRow, waiting: Sequence[_Schedule]) -> _Schedule | None:
+    return next(
+        (
+            s
+            for s in waiting
+            if s.amount == milliunits(row.transaction.amount)
+            and s.twin.date == row.transaction.date
+        ),
+        None,
+    )
+
+
+def _may_be(row: ImportRow, schedule: _Schedule, *, taken: bool) -> bool:
+    if schedule.amount != milliunits(row.transaction.amount):
+        return False
+    if schedule.recurring and not row.future:
+        return False
+    days = (row.transaction.date - schedule.twin.date).days
+    if schedule.recurring and days > 0:
+        return True
+    return not taken and abs(days) <= MATCH_WINDOW_DAYS
+
+
 def commit_import_plan(
     client: Client,
     budget_id: str,
@@ -348,19 +523,50 @@ def commit_import_plan(
     The transactions YNAB created go into `store`, the budget copy, at once. A match made in
     YNAB before the next sync hides the imported transaction from every later answer: saved
     here, the copy can still name it (`build_import_plan`) the next time the row is in a file.
-    """
-    to_create = rows_to_send(plan, earlier)
-    sending = {row.import_id for row in to_create}
-    repeated = tuple(row for row in plan.new_rows if row.import_id not in sending)
-    if not to_create:
-        return ImportResult(created=0, repeated=repeated)
 
+    The rows after today are scheduled last, one by one. A failure to create the others raises
+    and nothing was written; from then on nothing raises, since something may be in YNAB: a
+    row that could not be scheduled is in `ImportResult.unscheduled`.
+    """
+    to_send = rows_to_send(plan, earlier)
+    sending = {row.import_id for row in to_send}
+    repeated = tuple(row for row in plan.unsent if row.import_id not in sending)
+    # A review left open past midnight: a row planned for tomorrow may be today's by now
+    today = clock.today()
+    to_schedule = [
+        row for row in to_send if row.status is RowStatus.SCHEDULE and row.transaction.date > today
+    ]
+    to_create = [row for row in to_send if row not in to_schedule]
+
+    refused: tuple[ImportRow, ...] = ()
+    if to_create:
+        refused = _create(client, budget_id, plan.account_id, to_create, cleared, progress, store)
+    scheduled, unscheduled = _schedule(client, budget_id, plan.account_id, to_schedule, progress)
+    return ImportResult(
+        created=len(to_create) - len(refused),
+        refused=refused,
+        repeated=repeated,
+        scheduled=scheduled,
+        unscheduled=unscheduled,
+    )
+
+
+def _create(
+    client: Client,
+    budget_id: str,
+    account_id: str,
+    rows: Sequence[ImportRow],
+    cleared: TransactionClearedStatus,
+    progress: Progress,
+    store: Store | None,
+) -> tuple[ImportRow, ...]:
+    """Create the rows as transactions, all in one request. Returns the ones YNAB refused."""
     progress.start("Creating transactions...")
     created = client.create_transactions(
         budget_id=budget_id,
-        account_id=plan.account_id,
+        account_id=account_id,
         # The legacy id only matters to recognise old imports, which the plan already did
-        transactions=[PendingImport(row.transaction, row.import_id, "") for row in to_create],
+        transactions=[PendingImport(row.transaction, row.import_id, "") for row in rows],
         cleared=cleared,
     )
     progress.done()
@@ -373,5 +579,38 @@ def commit_import_plan(
             progress.warn(f"The new transactions could not be saved on this computer: {error}")
 
     duplicates = frozenset(created.duplicate_import_ids)
-    refused = tuple(row for row in to_create if row.import_id in duplicates)
-    return ImportResult(created=len(to_create) - len(refused), refused=refused, repeated=repeated)
+    return tuple(row for row in rows if row.import_id in duplicates)
+
+
+def _schedule(
+    client: Client,
+    budget_id: str,
+    account_id: str,
+    rows: Sequence[ImportRow],
+    progress: Progress,
+) -> tuple[tuple[ImportRow, ...], tuple[Unscheduled, ...]]:
+    """Schedule each row on its date. Returns the ones YNAB took and the ones that failed.
+
+    A row YNAB answers it does not want says nothing about the others, which are still tried.
+    Without an answer (no connection, a timeout) they would all wait for the same failure.
+    """
+    if not rows:
+        return (), ()
+    done: list[ImportRow] = []
+    failed: list[Unscheduled] = []
+    stopped: Exception | None = None
+    progress.start("Scheduling transactions...")
+    for row in rows:
+        if stopped is None:
+            try:
+                client.schedule_transaction(budget_id, account_id, row.transaction)
+            except Exception as error:
+                failed.append(Unscheduled(row, error))
+                if classify(error).failure is not Failure.STATUS:
+                    stopped = error
+            else:
+                done.append(row)
+        else:
+            failed.append(Unscheduled(row, stopped))
+    progress.done()
+    return tuple(done), tuple(failed)

@@ -20,15 +20,20 @@ from ynab import (
     PlanDetail,
     PlansApi,
     PlanSummary,
+    PostScheduledTransactionWrapper,
     PostTransactionsWrapper,
+    SaveScheduledTransaction,
     SaveTransactionWithIdOrImportId,
+    ScheduledTransactionDetail,
+    ScheduledTransactionFrequency,
+    ScheduledTransactionsApi,
     TransactionClearedStatus,
     TransactionDetail,
     TransactionsApi,
 )
 from ynab.rest import RESTResponse
 
-from ynab_unlinked.models import PendingImport, milliunits
+from ynab_unlinked.models import PendingImport, Transaction, milliunits
 
 from .errors import api_status
 
@@ -90,10 +95,15 @@ class ApisType(TypedDict):
     categories: type[CategoriesApi]
     months: type[MonthsApi]
     transactions: type[TransactionsApi]
+    scheduled: type[ScheduledTransactionsApi]
 
 
-SupportedApisType = PlansApi | AccountsApi | CategoriesApi | MonthsApi | TransactionsApi
-SupportedApisNames = Literal["budget", "accounts", "categories", "months", "transactions"]
+SupportedApisType = (
+    PlansApi | AccountsApi | CategoriesApi | MonthsApi | TransactionsApi | ScheduledTransactionsApi
+)
+SupportedApisNames = Literal[
+    "budget", "accounts", "categories", "months", "transactions", "scheduled"
+]
 
 
 class BalanceAdjustment(Protocol):
@@ -116,6 +126,7 @@ class Client:
             "categories": CategoriesApi,
             "months": MonthsApi,
             "transactions": TransactionsApi,
+            "scheduled": ScheduledTransactionsApi,
         }
 
     @overload
@@ -132,6 +143,9 @@ class Client:
 
     @overload
     def api(self, api_name: Literal["transactions"]) -> TransactionsApi: ...
+
+    @overload
+    def api(self, api_name: Literal["scheduled"]) -> ScheduledTransactionsApi: ...
 
     def api(self, api_name: SupportedApisNames) -> SupportedApisType:
         if (api := self._apis.get(api_name)) is None:
@@ -237,6 +251,33 @@ class Client:
         return Created(
             transactions=tuple(response.data.transactions or ()),
             duplicate_import_ids=tuple(response.data.duplicate_import_ids or ()),
+        )
+
+    def scheduled_transactions(self, budget_id: str) -> list[ScheduledTransactionDetail]:
+        """The scheduled transactions of the budget YNAB has not entered yet, recurring ones
+        on their next date. A transfer is listed once, from the account it leaves."""
+        api = self.api("scheduled")
+        response = api.get_scheduled_transactions(budget_id)
+        return [s for s in response.data.scheduled_transactions if not s.deleted]
+
+    def schedule_transaction(
+        self, budget_id: str, account_id: str, transaction: Transaction
+    ) -> None:
+        """Create a one-off scheduled transaction on the transaction's own date.
+
+        It takes one per request and no import id: YNAB ignores one sent here.
+        """
+        self.api("scheduled").create_scheduled_transaction(
+            budget_id,
+            data=PostScheduledTransactionWrapper(
+                scheduled_transaction=SaveScheduledTransaction(
+                    account_id=UUID(account_id),
+                    date=transaction.date,
+                    amount=milliunits(transaction.amount),
+                    payee_name=transaction.payee[:PAYEE_NAME_LIMIT],
+                    frequency=ScheduledTransactionFrequency.NEVER,
+                )
+            ),
         )
 
     def update_transactions(

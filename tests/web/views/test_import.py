@@ -2,7 +2,6 @@ import dataclasses
 import datetime as dt
 import shutil
 import uuid
-from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -31,7 +30,6 @@ from ynab_unlinked.core import imported_files
 from ynab_unlinked.core.detect import Candidate, resolve_options
 from ynab_unlinked.core.importing import ImportPlan, Twin, file_digest
 from ynab_unlinked.entities.registry import LoaderSpec, loader
-from ynab_unlinked.entities.sabadell.sabadell import SabadellParser
 from ynab_unlinked.models import assign_import_ids
 from ynab_unlinked.store import ExcludedRow, Store
 from ynab_unlinked.web import shell
@@ -331,7 +329,12 @@ async def test_a_loader_without_an_account_asks_for_one_and_saves_it_on_import(
     ids=["closed", "deleted"],
 )
 async def test_a_saved_account_gone_from_ynab_asks_for_another_one_and_saves_it(
-    accounts: LatestConfig, ynab: YnabClientStub, user: User, oro: list, reason: str
+    accounts: LatestConfig,
+    ynab: YnabClientStub,
+    user: User,
+    oro: list,
+    reason: str,
+    statement_day: dt.date,
 ):
     # YNAB takes transactions into a closed account and then shows them nowhere
     ynab.answer_accounts(*oro, AccountFactory(id=uuid.UUID(int=2), name="💳 Maxima"))
@@ -347,7 +350,7 @@ async def test_a_saved_account_gone_from_ynab_asks_for_another_one_and_saves_it(
     # Reading the file again with another year still says why the account is asked for
     year = user.find(marker="option-1-year").elements.pop()
     assert isinstance(year, ui.select)
-    year.set_value(str(dt.date.today().year - 1))
+    year.set_value(str(statement_day.year - 1))
     await user.should_see(
         f"The account saved for Sabadell {reason}. Pick another one.",
         marker="account-gone-1",
@@ -473,14 +476,9 @@ async def test_a_ynab_failure_is_shown_on_the_row_and_can_be_retried(
 
 
 async def test_changing_the_statement_year_reads_the_file_again(
-    accounts: LatestConfig, ynab: YnabClientStub, user: User, mocker: MockerFixture
+    accounts: LatestConfig, ynab: YnabClientStub, user: User, statement_day: dt.date
 ):
-    this_year = dt.date.today().year
-    # Read before 22 April, the 25/04 row would be moved back to last year
-    mocker.patch(
-        "ynab_unlinked.entities.sabadell.spec.SabadellParser",
-        partial(SabadellParser, today=dt.date(this_year, 6, 1)),
-    )
+    this_year = statement_day.year
     await drop(user, SABADELL)
     await user.should_see("3 new / 3", marker="count-1", retries=30)
     await user.should_see(f"25/04/{this_year}")
@@ -696,7 +694,7 @@ async def test_a_row_that_may_be_in_ynab_is_pointed_out_and_not_sent(
     await user.should_see("Same amount as Japan trip on", marker="row-twin-1-0")
     await user.should_see("1 to check", marker="review-held")
     await user.should_see("1 to check", marker="review-held-1")
-    await user.should_see("Not sent unless you choose Import anyway", marker="status-legend")
+    await user.should_see("Not sent unless you say so", marker="status-legend")
 
     user.find(marker="import").click()
 

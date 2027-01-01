@@ -138,6 +138,7 @@ def auto(
         originals,
         plan_notes,
         refused_notes,
+        unscheduled_notes,
     )
     from ynab_unlinked.cli.utils import display_import_table, display_transaction_table
     from ynab_unlinked.core.detect import detect_loaders
@@ -145,9 +146,12 @@ def auto(
         RowStatus,
         build_import_plan,
         commit_import_plan,
+        file_digest,
         rows_to_send,
+        send_count,
         unique_files,
     )
+    from ynab_unlinked.text import done_title
     from ynab_unlinked.ynab_api.client import Client
 
     ctx = load_context(context)
@@ -234,31 +238,38 @@ def auto(
             )
 
     # A row two files share is sent with the first one only
-    sends = [len(rows_to_send(plan, plans[:index])) for index, plan in enumerate(plans)]
+    sends = [send_count(rows_to_send(plan, plans[:index])) for index, plan in enumerate(plans)]
     for plan, send, (input_file, candidate) in zip(plans, sends, chosen, strict=True):
         display.console().rule(f"{input_file.name}: {candidate.loader.title}")
         display_import_table(plan.rows, ctx.formatter)
         plan_notes(plan, ctx.formatter)
         excluded = len(plan.with_status(RowStatus.EXCLUDED))
         held = len(plan.with_status(RowStatus.MAYBE_IN_YNAB))
-        repeated = len(plan.new_rows) - send
+        scheduled = len(plan.with_status(RowStatus.SCHEDULED))
+        repeated = len(plan.unsent) - sum(send)
+        creates, schedules = send
         display.info(
-            f"{send} to import into {_account_name(plan.account_id, ctx)}, "
+            f"{creates} to import"
+            + (f" and {schedules} to schedule" if schedules else "")
+            + f" into {_account_name(plan.account_id, ctx)}, "
             f"{plan.already_imported_count} already in YNAB"
+            + (f", {scheduled} already scheduled" if scheduled else "")
             + (f", {repeated} in a file above" if repeated else "")
             + (f", {excluded} left out" if excluded else "")
             + (f", {held} may be in YNAB" if held else "")
         )
 
-    to_import = [plan for plan, send in zip(plans, sends, strict=True) if send]
+    to_import = [plan for plan, send in zip(plans, sends, strict=True) if any(send)]
     if not to_import:
         display.info("🎉 All done! Nothing to do.")
         offer_removal(ctx.config, read, interactive=not ctx.yes)
         return
 
-    count = sum(sends)
+    creates, schedules = (sum(counts) for counts in zip(*sends, strict=True))
     question = (
-        f"Create {plural(count, 'transaction')} from {plural(len(to_import), 'file')} in YNAB?"
+        f"Create {plural(creates, 'transaction')}"
+        + (f" and schedule {schedules}" if schedules else "")
+        + f" from {plural(len(to_import), 'file')} in YNAB?"
     )
     if not ctx.yes and not display.confirm(question):
         return
@@ -269,7 +280,7 @@ def auto(
     created: dict[str, int] = {}
     committed: list[tuple[ImportPlan, ImportResult]] = []
     for plan, send, (_, candidate) in zip(plans, sends, chosen, strict=True):
-        if not send:
+        if not any(send):
             continue
         with display.CliProgress() as progress:
             result = commit_import_plan(
@@ -282,7 +293,9 @@ def auto(
                 earlier=[done for done, _ in committed],
             )
         log_import(ctx.config, loader=candidate.loader.name, plan=plan, result=result)
-        created[plan.account_id] = created.get(plan.account_id, 0) + result.created
+        created[plan.account_id] = (
+            created.get(plan.account_id, 0) + result.created + len(result.scheduled)
+        )
         committed.append((plan, result))
 
     several = len(to_import) > 1
@@ -299,14 +312,31 @@ def auto(
         ctx.formatter,
     )
 
-    total = sum(created.values())
-    display.success(f"🎉 All done! {plural(total, 'transaction')} imported.")
+    unscheduled = [failed for _, result in committed for failed in result.unscheduled]
+    unscheduled_notes(unscheduled, ctx.formatter)
+
+    done = done_title(
+        sum(result.created for _, result in committed),
+        sum(len(result.scheduled) for _, result in committed),
+    )
+    if unscheduled:
+        display.info(f"{done}.")
+    else:
+        display.success(f"🎉 All done! {done}.")
     display.console().print(
         display.bullet_list(
             f"{_account_name(account_id, ctx)}: {amount}" for account_id, amount in created.items()
         )
     )
-    offer_removal(ctx.config, read, interactive=not ctx.yes)
+    # A file with rows YNAB does not have is still needed, and so are its copies
+    needed = {file_digest(plan.input_file) for plan, result in committed if result.unscheduled}
+    offer_removal(
+        ctx.config,
+        [original for original in read if original.digest not in needed],
+        interactive=not ctx.yes,
+    )
+    if unscheduled:
+        raise typer.Exit(1)
 
 
 def _parse(input_file: Path, candidate: Candidate) -> list[Transaction]:

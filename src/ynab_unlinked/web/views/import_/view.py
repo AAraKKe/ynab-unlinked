@@ -36,10 +36,12 @@ from ynab_unlinked.core.importing import (
     file_digest,
     import_entry,
     rows_to_send,
+    send_count,
 )
 from ynab_unlinked.entities.registry import loaders
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.store import ExcludedRow, StoredAccount
+from ynab_unlinked.text import done_title
 from ynab_unlinked.web import shell
 from ynab_unlinked.web.components import set_class
 from ynab_unlinked.web.components.controls import switch
@@ -59,6 +61,7 @@ from ynab_unlinked.web.views.import_.data import (
     STEPS,
     ImportFile,
     Status,
+    Totals,
     account_label,
     chosen_accounts,
     excluded_row,
@@ -69,6 +72,7 @@ from ynab_unlinked.web.views.import_.data import (
     mark_repeated,
     problem_text,
     read_file,
+    scheduled_count,
     send_counts,
     take_candidate,
 )
@@ -525,7 +529,7 @@ class ImportFlow:
             return
         item.plan = item.plan.send_anyway({row.import_id})
         self.redraw_review(item)
-        shell.notify(f"{row.transaction.payee} will be imported")
+        shell.notify(f"{row.transaction.payee} will be {'scheduled' if row.future else 'imported'}")
 
     async def note_left_out(self, kind: Literal["exclude", "include"], row: ExcludedRow) -> bool:
         """Save the choice on this computer and log it. False, after a toast, when it failed."""
@@ -606,13 +610,13 @@ class ImportFlow:
             for item, sending in zip(ready, send_counts(ready), strict=True):
                 assert item.plan is not None
                 progress[item.key] = progress_card(
-                    item, self.account_name(item.plan.account_id), sending
+                    item, self.account_name(item.plan.account_id), sum(sending)
                 )
             done_area = ui.element("div")
             removal = ui.element("div").classes("yul-imp-removal").mark("removal")
 
         store = state().store
-        created = skipped = failed = left_out = held = 0
+        totals = Totals()
         done: list[ImportFile] = []
         refused: list[RefusedFile] = []
         committed: list[ImportPlan] = []
@@ -622,16 +626,19 @@ class ImportFlow:
             plan = item.plan
             card = progress[item.key]
             # A row an earlier file sent is there by now, unless YNAB did not take it: that
-            # one is counted once, as refused
+            # one is counted once, as refused or not scheduled
             sending = {row.import_id for row in rows_to_send(plan, committed)}
-            skipped += plan.already_imported_count + sum(
-                1
-                for row in plan.new_rows
+            repeated = [
+                row
+                for row in plan.unsent
                 if row.import_id not in sending
                 and (plan.account_id, row.import_id) not in turned_away
-            )
-            left_out += left_out_count(plan)
-            held += held_count(plan)
+            ]
+            creates, schedules = send_count(repeated)
+            totals.skipped += plan.already_imported_count + creates
+            totals.already_scheduled += scheduled_count(plan) + schedules
+            totals.left_out += left_out_count(plan)
+            totals.held += held_count(plan)
             if not sending:
                 card.nothing_new()
                 done.append(item)
@@ -648,16 +655,25 @@ class ImportFlow:
                     earlier=tuple(committed),
                 )
             except Exception as error:
-                failed += 1
+                totals.failed += 1
                 message = ynab_error_message(error)
                 card.failed(message)
                 shell.notify(f"{item.name}: {message}", "error")
                 continue
             committed.append(plan)
-            turned_away.update((plan.account_id, row.import_id) for row in result.refused)
-            created += result.created
-            card.created(result)
-            done.append(item)
+            not_taken = [*result.refused, *(failed.row for failed in result.unscheduled)]
+            turned_away.update((plan.account_id, row.import_id) for row in not_taken)
+            totals.created += result.created
+            totals.scheduled += len(result.scheduled)
+            totals.refused += len(result.refused)
+            totals.unscheduled += len(result.unscheduled)
+            card.created(result, self.formatter())
+            if result.unscheduled:
+                # The file is still needed for the rows YNAB does not have
+                rows = plural(len(result.unscheduled), "row")
+                shell.notify(f"{item.name}: {rows} could not be scheduled", "error")
+            else:
+                done.append(item)
             await self.log(item, plan, result)
             if result.refused:
                 refused.append(
@@ -673,14 +689,13 @@ class ImportFlow:
 
         self.close()
         with done_area:
-            count = sum(len(file.rows) for file in refused)
-            done_card(created, count, skipped, failed, left_out, held, self.reset)
+            done_card(totals, self.reset)
             if refused:
                 RefusedCard(refused, self.formatter(), self.note_left_out)
-        if created:
+        if totals.created or totals.scheduled:
             # Reconcile and Net worth sync before showing the store again
             state().invalidate()
-            shell.notify(f"{plural(created, 'transaction')} created in YNAB")
+            shell.notify(done_title(totals.created, totals.scheduled))
         return done, removal
 
     async def save_accounts(self, items: Sequence[ImportFile]) -> None:

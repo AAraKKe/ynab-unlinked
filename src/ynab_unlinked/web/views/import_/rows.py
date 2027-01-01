@@ -8,11 +8,11 @@ the bank matched and lists the rows. Drawing only: the actions are the flow's.
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import TYPE_CHECKING
 
 from nicegui import ui
 
+from ynab_unlinked import clock
 from ynab_unlinked.core.detect import Candidate, Detection
 from ynab_unlinked.entities.registry import LoaderOption
 from ynab_unlinked.web.components import bank_logo, button, loading, pill, set_class, spinner
@@ -89,6 +89,8 @@ def draw_detection(flow: ImportFlow, item: ImportFile) -> None:
             total = len(item.plan.rows)
             if held := held_count(item.plan):
                 pill(f"{held} to check", "warn").mark(f"held-{item.key}")
+            if schedule := len(item.plan.rows_to_schedule):
+                pill(f"{schedule} to schedule", "acc").mark(f"schedule-{item.key}")
             pill(f"{len(item.plan.new_rows)} new / {total}", "acc").mark(f"count-{item.key}")
         case Status.ACCOUNT if item.account_gone:
             note = ui.label(item.account_gone).classes("yul-imp-reason yul-warn")
@@ -124,9 +126,9 @@ def option_select(
     flow: ImportFlow, item: ImportFile, candidate: Candidate, option: LoaderOption
 ) -> None:
     current = candidate.options.get(option.key, "")
-    select = ui.select(
-        option_choices(option, current, dt.date.today()), value=current or None
-    ).props("outlined dense options-dense")
+    select = ui.select(option_choices(option, current, clock.today()), value=current or None).props(
+        "outlined dense options-dense"
+    )
     select.props["title"] = option.label
     select.mark(f"option-{item.key}-{option.key}")
     select.on_value_change(lambda e, key=option.key: flow.change_option(item, key, str(e.value)))

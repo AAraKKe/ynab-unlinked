@@ -34,9 +34,10 @@ def load_entity() -> LoadEntityCallback:
 
     def callback(current_date: dt.datetime, transactions: list[Transaction] | None = None):
         if transactions is None:
+            day = current_date.date()
             transactions = [
-                Transaction(current_date - dt.timedelta(1), "Test Payee 1", 10.00),
-                Transaction(current_date - dt.timedelta(2), "Test Payee 2", -10.00),
+                Transaction(day - dt.timedelta(1), "Test Payee 1", 10.00),
+                Transaction(day - dt.timedelta(2), "Test Payee 2", -10.00),
             ]
 
         def command(context: typer.Context):
