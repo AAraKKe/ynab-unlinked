@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ynab import Account, TransactionClearedStatus, TransactionDetail
 
 from ynab_unlinked.core.progress import NO_PROGRESS, Progress
+from ynab_unlinked.store import Store
 from ynab_unlinked.ynab_api.client import FULL_SYNC_SINCE, Client
 
 
@@ -57,16 +58,31 @@ def reconcile(
     client: Client,
     budget_id: str,
     transaction_ids: Sequence[str],
+    store: Store | None,
     progress: Progress = NO_PROGRESS,
 ) -> None:
-    """Mark the transactions as reconciled. Nothing reaches YNAB when there are none."""
+    """Mark the transactions as reconciled. Nothing reaches YNAB when there are none.
+
+    What YNAB answers goes into `store`, the budget copy, at once. The next sync cannot be
+    trusted with it: YNAB leaves some transactions it just reconciled out of every delta (a
+    split adding up to zero, say), and the copy would list them as left to reconcile for good.
+    `store` has no default so that no caller forgets it: None is for a copy that cannot be
+    opened.
+    """
     if not transaction_ids:
         return
 
     progress.start("Updating transactions")
-    client.update_transactions(
+    reconciled = client.update_transactions(
         budget_id=budget_id,
         transaction_ids=list(transaction_ids),
         cleared=TransactionClearedStatus.RECONCILED,
     )
     progress.done()
+
+    if store is not None:
+        try:
+            store.save_transactions(budget_id, reconciled)
+        except Exception as error:
+            # YNAB has them reconciled: this must not read as a reconcile that failed
+            progress.warn(f"The reconciled transactions could not be saved here: {error}")

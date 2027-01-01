@@ -282,14 +282,17 @@ class Client:
 
     def update_transactions(
         self, budget_id: str, transaction_ids: Sequence[str], cleared: TransactionClearedStatus
-    ) -> None:
+    ) -> list[TransactionDetail]:
         """Set the cleared status of the transactions, and nothing else.
+
+        Returns the transactions as YNAB saved them. A later delta is not sure to bring them:
+        YNAB leaves every change to a split adding up to zero out of them.
 
         Only the id and the status are sent: an account id read earlier could be stale and
         would move a transaction the user moved in YNAB meanwhile back where it was.
         """
         if not transaction_ids:
-            return
+            return []
 
         api = self.api("transactions")
 
@@ -297,10 +300,11 @@ class Client:
             SaveTransactionWithIdOrImportId(id=transaction_id, cleared=cleared)
             for transaction_id in transaction_ids
         ]
-        api.update_transactions(
+        response = api.update_transactions(
             plan_id=budget_id,
             data=PatchTransactionsWrapper(transactions=to_update),
         )
+        return list(response.data.transactions or ())
 
     def account(self, budget_id: str, account_id: str) -> Account:
         api = self.api("accounts")

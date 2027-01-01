@@ -1,16 +1,20 @@
 import datetime as dt
 import uuid
+from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 from ynab import Account, TransactionClearedStatus, TransactionDetail
 
 from tests.core.conftest import BUDGET_ID
 from tests.factories import AccountFactory, TransactionDetailFactory
 from tests.helpers.ynab_api import YnabClientStub
+from ynab_unlinked.core.progress import Progress
 from ynab_unlinked.core.reconcile import (
     reconcile,
     reconciliation_overview,
 )
+from ynab_unlinked.store import Store, StoreError
 from ynab_unlinked.ynab_api import FULL_SYNC_SINCE, Client
 
 CHECKING_ID = uuid.UUID(int=10)
@@ -113,7 +117,7 @@ def test_reconcile_patches_every_transaction_as_reconciled(
         on(SAVINGS_ID, "s1", 2, cleared=UNCLEARED),
     ]
 
-    reconcile(client, BUDGET_ID, [t.id for t in transactions])
+    reconcile(client, BUDGET_ID, [t.id for t in transactions], store=None)
 
     call = ynab_api.api("transactions").update_transactions.call_args
     assert call.kwargs["plan_id"] == BUDGET_ID
@@ -128,6 +132,32 @@ def test_reconcile_patches_every_transaction_as_reconciled(
 def test_reconcile_with_nothing_selected_never_reaches_ynab(
     client: Client, ynab_api: YnabClientStub
 ):
-    reconcile(client, BUDGET_ID, [])
+    reconcile(client, BUDGET_ID, [], store=None)
 
     ynab_api.api("transactions").update_transactions.assert_not_called()
+
+
+def test_reconcile_keeps_what_ynab_answered_in_the_budget_copy(
+    client: Client, ynab_api: YnabClientStub, tmp_path: Path
+):
+    zero_split = on(CHECKING_ID, "vest", 1, amount=0)
+    store = Store(tmp_path / "store.sqlite")
+    store.save_transactions(BUDGET_ID, [zero_split, on(CHECKING_ID, "other", 2)])
+    ynab_api.update_silently([zero_split])
+
+    reconcile(client, BUDGET_ID, ["vest"], store=store)
+
+    assert [t.id for t in store.unreconciled(BUDGET_ID)] == ["other"]
+
+
+def test_a_budget_copy_that_cannot_be_written_does_not_fail_the_reconcile(
+    client: Client, ynab_api: YnabClientStub, tmp_path: Path, mocker: MockerFixture
+):
+    ynab_api.update_silently([on(CHECKING_ID, "c1", 1)])
+    mocker.patch.object(Store, "save_transactions", side_effect=StoreError("disk full"))
+    progress = mocker.Mock(spec=Progress)
+
+    reconcile(client, BUDGET_ID, ["c1"], Store(tmp_path / "store.sqlite"), progress)
+
+    ynab_api.api("transactions").update_transactions.assert_called_once()
+    assert "disk full" in progress.warn.call_args.args[0]

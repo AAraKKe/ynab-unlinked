@@ -3,7 +3,7 @@ from typing import Annotated
 from typer import Context, Option
 from ynab import Account, TransactionClearedStatus, TransactionDetail
 
-from ynab_unlinked.activity import log_reconcile
+from ynab_unlinked.activity import budget_copy, log_reconcile
 from ynab_unlinked.cli import app, display
 from ynab_unlinked.cli.choices import Choice
 from ynab_unlinked.cli.commands.apps.reconcile import Reconcile
@@ -98,6 +98,7 @@ def reconcile(
             client,
             budget_id=budget_id,
             transaction_ids=[t.id for t in selected_transactions],
+            store=budget_copy(),
             progress=progress,
         )
 

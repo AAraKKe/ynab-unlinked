@@ -280,11 +280,14 @@ def reconciliation_overview(
 
 def reconcile(
     client: Client, budget_id: str, transaction_ids: Sequence[str],
-    progress: Progress = NullProgress(),
+    store: Store | None, progress: Progress = NullProgress(),
 ) -> None
     # Client.update_transactions(budget_id, ids, RECONCILED) sends only {id, cleared}: an
     # account id read earlier could be stale and move the transaction back. YNAB is not
-    # called when there are no ids
+    # called when there are no ids.
+    # What YNAB answers goes to `store.save_transactions` at once, ahead of the sync: YNAB
+    # leaves a split adding up to zero out of every later delta (see `Store.sync`). A store that fails only
+    # warns on `progress`. `store` has no default: None is for a copy that cannot be opened
 ```
 
 `cli/commands/reconcile.py` and the Textual app keep working on top of these. The two
@@ -642,6 +645,9 @@ class Store:
         # budget's accounts (closed kept, deleted skipped) and categories (client.categories,
         # in YNAB's order, deleted skipped), stores the
         # new server_knowledge (never a lower one than stored), all in one SQLite transaction.
+        # YNAB leaves every change to a split adding up to zero out of the deltas (its delete
+        # does come), so with a delta the ones not reconciled in the copy are asked for in one
+        # client.transactions(since_date=the oldest); only those that differ count as changes.
         # A 409 on a delta forgets the budget's rows and knowledge and redoes a full fetch once.
         # Then runs the ghost repair and reports it in ghosts_removed: a match approved in
         # YNAB hides the imported row (404) without a delta tombstone, so the rows that share
@@ -674,7 +680,8 @@ class Store:
     def import_ids(self, budget_id: str, transaction_ids: Iterable[str]) -> dict[str, str]
         # id -> import id of those transactions, deleted and ghost rows included
     def save_transactions(self, budget_id: str, transactions: Sequence[TransactionDetail]) -> None
-        # what an import just created, ahead of the sync; the server knowledge does not move
+        # what an import just created or a reconcile changed, ahead of the sync; the server
+        # knowledge does not move
     def exclude(self, budget_id: str, row: ExcludedRow) -> None      # replaces the same key
     def include(self, budget_id: str, account_id: str, import_id: str) -> bool  # False: not there
     def excluded(self, budget_id: str, account_id: str | None = None) -> list[ExcludedRow]

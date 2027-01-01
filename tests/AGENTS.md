@@ -156,6 +156,9 @@ a regression being pinned, a workaround. Test names carry the intent; keep them 
   transactions. Call it, with no ids if none is refused, in every test that sends more than
   one file or imports twice: the bare mock takes anything. It does not change what YNAB
   lists: a second import in a test sets the listing to what the first one created.
+  `ynab_api.update_silently(transactions)` makes updating them answer as YNAB does for a
+  split adding up to zero: the answer and a listing since a date hold the
+  change, and no later delta brings it.
   `ynab_api.refuse_future_dates(today)` makes creating transactions answer as YNAB does to a
   date after that day: it refuses the whole request. Call it in every test with a row after
   today. `answer_scheduled(*scheduled)` is what YNAB has scheduled (nothing by default),

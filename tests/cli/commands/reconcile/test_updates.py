@@ -126,6 +126,29 @@ def test_reconcile_is_noted_in_the_activity_log_the_app_reads(
     }
 
 
+def test_reconcile_updates_the_budget_copy_the_app_reads(
+    yul: CliRunner,
+    ynab: YnabClientStub,
+    stored_config: LatestConfig,
+    tui: TuiStub,
+    store_file: Path,
+):
+    pending = [
+        TransactionDetailFactory(id="c1", account_id=CHECKING_ID),
+        TransactionDetailFactory(id="c2", account_id=CHECKING_ID),
+    ]
+    given_ynab_data(ynab, pending, [CHECKING])
+    ynab.update_silently(pending)
+    Store(store_file).save_transactions(stored_config.budget.id, pending)
+    tui.selected_ids = {"transaction-c1"}
+
+    result = yul("reconcile")
+
+    assert result.exit_code == 0, result.output
+    left = Store(store_file).unreconciled(stored_config.budget.id)
+    assert [t.id for t in left] == ["c2"]
+
+
 def test_reconcile_with_a_broken_store_still_succeeds(
     yul: CliRunner,
     ynab: YnabClientStub,

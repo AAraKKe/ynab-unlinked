@@ -345,6 +345,23 @@ async def test_lock_all_reconciles_exactly_the_selected_rows(
     await user.should_see("Show 3 transactions")
 
 
+async def test_a_transaction_no_sync_brings_back_is_gone_once_reconciled(
+    user: User, seed: Seed, ynab_api: YnabClientStub
+):
+    vest = tx("vest", CHECKING, oct_(1), 0, CLEARED)
+    seed(transactions=[vest])
+    ynab_api.update_silently([vest])
+    await open_reconcile(user)
+
+    user.find(marker="lock-all").click()
+    await user.should_see(marker="confirm-action")
+    user.find(marker="confirm-action").click()
+    await user.should_see("1 transaction reconciled", marker="rec-done")
+
+    await user.open("/reconcile")
+    await user.should_see(marker="all-reconciled")
+
+
 async def test_the_account_lock_touches_only_that_account(
     user: User, seed: Seed, ynab_api: YnabClientStub
 ):
