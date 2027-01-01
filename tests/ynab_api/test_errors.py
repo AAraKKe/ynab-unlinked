@@ -4,6 +4,7 @@ import pytest
 from urllib3.exceptions import MaxRetryError, NewConnectionError, ReadTimeoutError
 from ynab import ApiException
 
+from tests.helpers.ynab_api import ynab_error
 from ynab_unlinked.cli.cli_errors import ynab_error_message as cli_message
 from ynab_unlinked.web.wording import (
     UNEXPECTED,
@@ -32,6 +33,19 @@ TIMED_OUT = MaxRetryError(
             ApiException(status=500, reason="Internal Server Error"),
             Classified(Failure.STATUS, 500, "Internal Server Error"),
             id="status",
+        ),
+        pytest.param(
+            ynab_error("date must not be in the future"),
+            Classified(Failure.STATUS, 400, "date must not be in the future"),
+            id="the-reason-ynab-gives",
+        ),
+        *(
+            pytest.param(
+                ApiException(status=502, reason="Bad Gateway", body=body),
+                Classified(Failure.STATUS, 502, "Bad Gateway"),
+                id=f"not-ynab-answering-{body}",
+            )
+            for body in ("<html>", "[]", "null", '{"error": "down"}', '{"error": {"detail": ""}}')
         ),
         pytest.param(TIMED_OUT, Classified(Failure.TIMED_OUT), id="timed-out"),
         pytest.param(OFFLINE, Classified(Failure.UNREACHABLE), id="offline"),

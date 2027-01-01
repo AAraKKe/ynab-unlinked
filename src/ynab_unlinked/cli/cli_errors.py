@@ -35,11 +35,14 @@ class YulGroup(TyperGroup):
 
     def invoke(self, ctx: Any) -> Any:  # the Context of the click copy Typer bundles
         # Imported here: `cli/__init__.py` builds the app with this class
+        from rich.markup import escape
+
         from ynab_unlinked.cli.display import error
         from ynab_unlinked.ynab_api.errors import YNAB_ERRORS
 
         try:
             return super().invoke(ctx)
         except YNAB_ERRORS as failure:
-            error(ynab_error_message(failure))
+            # YNAB's own words, never markup
+            error(escape(ynab_error_message(failure)))
             raise typer.Exit(1) from failure

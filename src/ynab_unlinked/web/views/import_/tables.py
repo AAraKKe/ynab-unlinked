@@ -8,6 +8,7 @@ from typing import Final
 
 from nicegui import ui
 
+from ynab_unlinked import clock
 from ynab_unlinked.core.importing import ImportPlan, ImportRow, RowStatus
 from ynab_unlinked.formatter import Formatter
 from ynab_unlinked.models import Transaction
@@ -18,12 +19,15 @@ from ynab_unlinked.web.views.import_.data import (
     file_color,
     hidden_note,
     listed_rows,
+    scheduled_note,
+    status_tag,
     statuses_shown,
     twin_note,
 )
 
 _PILL_KINDS: Final[dict[RowStatus, PillKind]] = {
     RowStatus.NEW: "ok",
+    RowStatus.SCHEDULE: "acc",
     RowStatus.MAYBE_IN_YNAB: "warn",
 }
 """The colour of a status tag; the ones that need nothing from the user stay grey."""
@@ -53,7 +57,7 @@ def status_legend(plans: Sequence[ImportPlan], hide_settled: bool = False) -> No
         return
     with ui.element("div").classes("yul-imp-legend").mark("status-legend"):
         for status in statuses:
-            _status(status)
+            _status(status, STATUS_LABELS[status])
             ui.label(STATUS_MEANINGS[status]).mark(f"legend-{status.value}")
 
 
@@ -68,8 +72,8 @@ def plan_table(
     """The rows of the file `key` with their status; with `actions`, the control to change it.
 
     Every row is tagged (`status_legend` says what the tags mean): rows already in YNAB (by
-    import id or through a match) are dimmed, rows left out crossed out, and a row that may
-    be in YNAB names the transaction there it looks like. With `hide_settled` those dimmed
+    import id, through a match or scheduled) are dimmed, rows left out crossed out, and a row
+    that may be in YNAB, or is scheduled there, names the transaction it looks like. With `hide_settled` those dimmed
     and crossed out rows are not listed, and a line under the table counts them.
     """
     rows = listed_rows(plan, hide_settled)
@@ -85,6 +89,7 @@ def _rows(
     key: int,
     actions: RowActions | None,
 ) -> None:
+    today = clock.today()
     with ui.element("table").classes("yul-imp-table"):
         _header(actions is not None)
         for index, row in rows:
@@ -93,30 +98,32 @@ def _rows(
                 note = None
                 if status is RowStatus.MAYBE_IN_YNAB and row.twin is not None:
                     note = (twin_note(row.twin, formatter), f"row-twin-{key}-{index}")
+                elif status is RowStatus.SCHEDULED and (text := scheduled_note(row)):
+                    note = (text, f"row-scheduled-{key}-{index}")
                 row_cells(row.transaction, formatter, note).mark(f"row-amount-{key}-{index}")
                 with ui.element("td").classes("r c-status"):
-                    _status(status).mark(f"row-status-{key}-{index}")
+                    _status(status, status_tag(row, today)).mark(f"row-status-{key}-{index}")
                 if actions is not None:
                     with ui.element("td").classes("r c-act"):
                         _action(actions, row, status, f"{key}-{index}")
-            set_class(tr, "dim", row.already_imported)
+            set_class(tr, "dim", row.already_imported or status is RowStatus.SCHEDULED)
             set_class(tr, "out", status is RowStatus.EXCLUDED)
 
 
-def _status(status: RowStatus) -> ui.label:
-    return pill(STATUS_LABELS[status], _PILL_KINDS.get(status, "default"))
+def _status(status: RowStatus, tag: str) -> ui.label:
+    return pill(tag, _PILL_KINDS.get(status, "default"))
 
 
 def _action(actions: RowActions, row: ImportRow, status: RowStatus, marker: str) -> None:
     match status:
-        case RowStatus.NEW:
+        case RowStatus.NEW | RowStatus.SCHEDULE:
             button(
                 "Leave out", kind="ghost", small=True, on_click=lambda: actions.leave_out(row)
             ).mark(f"leave-out-{marker}")
         case RowStatus.MAYBE_IN_YNAB:
             with ui.element("div").classes("yul-imp-acts"):
                 button(
-                    "Import anyway",
+                    "Schedule anyway" if row.future else "Import anyway",
                     kind="ghost",
                     small=True,
                     on_click=lambda: actions.send_anyway(row),
@@ -128,7 +135,7 @@ def _action(actions: RowActions, row: ImportRow, status: RowStatus, marker: str)
             button(
                 "Include again", kind="ghost", small=True, on_click=lambda: actions.include(row)
             ).mark(f"include-{marker}")
-        case RowStatus.IN_YNAB | RowStatus.MATCHED:
+        case RowStatus.IN_YNAB | RowStatus.MATCHED | RowStatus.SCHEDULED:
             pass
 
 

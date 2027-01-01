@@ -323,6 +323,7 @@ def serve(home: Path) -> None:
         MonthSummary,
         PlanDetail,
         PlanSummary,
+        ScheduledTransactionDetail,
         SubTransaction,
         TransactionDetail,
     )
@@ -463,6 +464,9 @@ def serve(home: Path) -> None:
                 if (account_id is None or str(t.account_id) == account_id)
                 and (since_date is None or t.var_date >= since_date)
             ]
+
+        def scheduled_transactions(self, budget_id: str) -> list[ScheduledTransactionDetail]:
+            return []
 
         def transactions_with_knowledge(self, budget_id, since_date=None):
             return transactions, 1

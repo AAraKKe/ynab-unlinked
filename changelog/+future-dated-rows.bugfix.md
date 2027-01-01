@@ -1,0 +1,1 @@
+Importing a statement with rows dated after today no longer fails: those rows are created in YNAB as scheduled transactions on their date, unless an equal one is there already, and the rest of the file is imported as usual.
