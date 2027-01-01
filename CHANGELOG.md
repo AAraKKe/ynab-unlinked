@@ -6,6 +6,22 @@ To help us keep our books in order, these release notes are automatically genera
 
 <!-- towncrier release notes start -->
 
+## ynab-unlinked 1.7.0 (2027-01-01)
+
+### Polished Until It Shines
+* [[#199](https://github.com/AAraKKe/ynab-unlinked/issues/199)] When YNAB refuses something, the app and the command line show the reason it gives instead of only "400: Bad Request".
+
+### Bugs Squashed, Peace Restored
+* [[#196](https://github.com/AAraKKe/ynab-unlinked/issues/196)] A payee or a category renamed in YNAB takes its new name in every transaction yul shows, not only in the ones changed since.
+* [[#199](https://github.com/AAraKKe/ynab-unlinked/issues/199)] Importing a statement with rows dated after today no longer fails: those rows are created in YNAB as scheduled transactions on their date, unless an equal one is there already, and the rest of the file is imported as usual.
+* [[#195](https://github.com/AAraKKe/ynab-unlinked/issues/195)] Reconcile no longer keeps listing a split that adds up to zero once it is reconciled, in yul or in YNAB.
+
+### Under the Hood Upgrades
+* [[#194](https://github.com/AAraKKe/ynab-unlinked/issues/194)] Bump docutils from 0.23 to 0.23.1
+* [[#184](https://github.com/AAraKKe/ynab-unlinked/issues/184)] Bump lxml-html-clean from 0.4.6 to 0.4.7
+* [[#192](https://github.com/AAraKKe/ynab-unlinked/issues/192)] Bump softprops/action-gh-release from 3.0.5 to 3.0.6 in the github-actions group
+* [[#198](https://github.com/AAraKKe/ynab-unlinked/issues/198)] Bump the python-dependencies group across 1 directory with 8 updates
+
 ## ynab-unlinked 1.6.0 (2026-12-08)
 
 ### On the Chopping Block (Use at your own risk!)
